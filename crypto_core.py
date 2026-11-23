@@ -92,56 +92,74 @@ class AES:
                          ^ self.round_keys[i - 1][j]
                     self.round_keys[i].append(byte)
 
-    def record_step(self, round_num, step_name):
+    def record_step(self, round_num, step_name, state_matrix):
         self.trace.append({
             "round": round_num,
             "step": step_name,
-            "matrix": matrix2hex(copy.deepcopy(self.plain_state))
+            "matrix": matrix2hex(copy.deepcopy(state_matrix))
         })
 
     def encrypt(self, plaintext):
         self.trace = []
         self.plain_state = text2matrix(plaintext)
         
-        self.record_step(0, "Initial Plaintext")
+        self.record_step(0, "Initial Plaintext", self.plain_state)
         self.__add_round_key(self.plain_state, self.round_keys[:4])
-        self.record_step(0, "AddRoundKey")
+        self.record_step(0, "AddRoundKey", self.plain_state)
 
         for i in range(1, 10):
             self.__sub_bytes(self.plain_state)
-            self.record_step(i, "SubBytes")
+            self.record_step(i, "SubBytes", self.plain_state)
 
             self.__shift_rows(self.plain_state)
-            self.record_step(i, "ShiftRows")
+            self.record_step(i, "ShiftRows", self.plain_state)
 
             self.__mix_columns(self.plain_state)
-            self.record_step(i, "MixColumns")
+            self.record_step(i, "MixColumns", self.plain_state)
 
             self.__add_round_key(self.plain_state, self.round_keys[4 * i : 4 * (i + 1)])
-            self.record_step(i, "AddRoundKey")
+            self.record_step(i, "AddRoundKey", self.plain_state)
 
         self.__sub_bytes(self.plain_state)
-        self.record_step(10, "SubBytes")
+        self.record_step(10, "SubBytes", self.plain_state)
 
         self.__shift_rows(self.plain_state)
-        self.record_step(10, "ShiftRows")
+        self.record_step(10, "ShiftRows", self.plain_state)
 
         self.__add_round_key(self.plain_state, self.round_keys[40:])
-        self.record_step(10, "AddRoundKey (Final)")
+        self.record_step(10, "AddRoundKey (Final)", self.plain_state)
 
         return matrix2text(self.plain_state)
 
     def decrypt(self, ciphertext):
+        self.trace = []
         self.cipher_state = text2matrix(ciphertext)
+        self.record_step(10, "Initial Ciphertext", self.cipher_state)
 
         self.__add_round_key(self.cipher_state, self.round_keys[40:])
+        self.record_step(10, "AddRoundKey", self.cipher_state)
+
         self.__inv_shift_rows(self.cipher_state)
+        self.record_step(10, "InvShiftRows", self.cipher_state)
+
         self.__inv_sub_bytes(self.cipher_state)
+        self.record_step(10, "InvSubBytes", self.cipher_state)
 
         for i in range(9, 0, -1):
-            self.__round_decrypt(self.cipher_state, self.round_keys[4 * i : 4 * (i + 1)])
+            self.__add_round_key(self.cipher_state, self.round_keys[4 * i : 4 * (i + 1)])
+            self.record_step(i, "AddRoundKey", self.cipher_state)
+
+            self.__inv_mix_columns(self.cipher_state)
+            self.record_step(i, "InvMixColumns", self.cipher_state)
+
+            self.__inv_shift_rows(self.cipher_state)
+            self.record_step(i, "InvShiftRows", self.cipher_state)
+
+            self.__inv_sub_bytes(self.cipher_state)
+            self.record_step(i, "InvSubBytes", self.cipher_state)
 
         self.__add_round_key(self.cipher_state, self.round_keys[:4])
+        self.record_step(0, "AddRoundKey (Final)", self.cipher_state)
 
         return matrix2text(self.cipher_state)
 
@@ -149,18 +167,6 @@ class AES:
         for i in range(4):
             for j in range(4):
                 s[i][j] ^= k[i][j]
-
-    def __round_encrypt(self, state_matrix, key_matrix):
-        self.__sub_bytes(state_matrix)
-        self.__shift_rows(state_matrix)
-        self.__mix_columns(state_matrix)
-        self.__add_round_key(state_matrix, key_matrix)
-
-    def __round_decrypt(self, state_matrix, key_matrix):
-        self.__add_round_key(state_matrix, key_matrix)
-        self.__inv_mix_columns(state_matrix)
-        self.__inv_shift_rows(state_matrix)
-        self.__inv_sub_bytes(state_matrix)
 
     def __sub_bytes(self, s):
         for i in range(4):
@@ -239,11 +245,26 @@ def encrypt_text(triple_aes, plaintext_str):
     raw_bytes = plaintext_str.encode('utf-8')
     padded_bytes = pad(raw_bytes)
     ciphertext_blocks = []
+    first_block_traces = None
+
     for i in range(0, len(padded_bytes), 16):
         block = padded_bytes[i:i+16]
         block_int = int.from_bytes(block, byteorder='big')
         encrypted_int = triple_aes.encrypt(block_int)
         ciphertext_blocks.append(f"{encrypted_int:032x}")
+        # İlk bloğun (AES-1, AES-2, AES-3) izlerini sakla
+        if i == 0:
+            first_block_traces = {
+                "AES1": copy.deepcopy(triple_aes.aes1.trace),
+                "AES2": copy.deepcopy(triple_aes.aes2.trace),
+                "AES3": copy.deepcopy(triple_aes.aes3.trace),
+            }
+
+    if first_block_traces:
+        triple_aes.aes1.trace = first_block_traces["AES1"]
+        triple_aes.aes2.trace = first_block_traces["AES2"]
+        triple_aes.aes3.trace = first_block_traces["AES3"]
+
     return "".join(ciphertext_blocks)
 
 
@@ -255,47 +276,3 @@ def decrypt_text(triple_aes, hex_ciphertext):
         decrypted_int = triple_aes.decrypt(block_int)
         decrypted_bytes.extend(decrypted_int.to_bytes(16, byteorder='big'))
     return unpad(bytes(decrypted_bytes)).decode('utf-8')
-
-
-if __name__ == "__main__":
-    # 3 farklı 128-bitlik anahtar
-    k1 = 0x2b7e151628aed2a6abf7158809cf4f3c
-    k2 = 0x101112131415161718191a1b1c1d1e1f
-    k3 = 0xa0a1a2a3a4a5a6a7a8a9aaabacadaeaf
-
-    triple = TripleAES(k1, k2, k3)
-
-    # 1. Kullanıcıdan dinamik metin alma:
-    mesaj = input("Şifrelemek istediğiniz metni girin: ")
-
-    print("\n" + "=" * 65)
-    print("Orijinal Mesaj :", mesaj)
-
-    # Şifreleme
-    sifreli_hex = encrypt_text(triple, mesaj)
-    print("Sifreli Hex    :", sifreli_hex)
-
-    # Çözme
-    cozulen_mesaj = decrypt_text(triple, sifreli_hex)
-    print("Cozulen Mesaj  :", cozulen_mesaj)
-    print("=" * 65)
-
-    
-    # 2. Kullanıcıdan geçerli indeks alana kadar soran döngü(0-3 arası):
-    print("\nAES Durum Matrisi 4x4 boyutundadır (Satır: 0-3, Sütun: 0-3).")
-    while True:
-        try:
-            r = int(input("İzlemek istediğiniz Satır indeksini girin (0-3): "))
-            c = int(input("İzlemek istediğiniz Sütun indeksini girin (0-3): "))
-            
-            if 0 <= r <= 3 and 0 <= c <= 3:
-                break  # Değerler doğruysa döngüden çık
-            else:
-                print("Hata: Satır ve sütun yalnızca 0, 1, 2 veya 3 olabilir! Tekrar deneyin.\n")
-        except ValueError:
-            print("Hata: Lütfen harf veya boşluk yerine bir tamsayı girin!\n")
-
-    print(f"\n--- İLK BLOĞUN [{r}][{c}] HÜCRESİ İÇİN ADIM ADIM DEĞİŞİM İZİ (AES-1) ---")
-    for idx, item in enumerate(triple.aes1.trace):
-        hucre_degeri = item['matrix'][r][c]
-        print(f"[{idx+1:02d}] Tur: {item['round']:02d} | Adım: {item['step']:<22} | Hücre [{r}][{c}]: 0x{hucre_degeri}")

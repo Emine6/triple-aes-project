@@ -9,7 +9,6 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import sys
 
-# Kendi yazdığın kriptografi çekirdeğini içe aktarıyoruz
 try:
     from crypto_core import TripleAES, encrypt_text, decrypt_text
 except ImportError:
@@ -19,39 +18,48 @@ except ImportError:
 
 # --- DIŞ KÜTÜPHANESİZ ÇIĞ ETKİLİ (AVALANCHE) BÜTÜNLÜK DOĞRULAMA ---
 def compute_integrity_tag(data_str):
-    """
-    Tek bir karakter veya bit değiştiğinde bile tamamen farklı bir 32-bit (8 hex haneli)
-    doğrulama etiketi üreten özgün karıştırma fonksiyonu.
-    """
-    state = 0x811C9DC5  # Başlangıç sabiti
+    state = 0x811C9DC5
     for idx, ch in enumerate(data_str):
         val = ord(ch)
         state ^= (val + ((idx + 1) * 0x9E3779B9)) & 0xFFFFFFFF
         state = ((state << 7) | (state >> 25)) & 0xFFFFFFFF
         state = (state * 0x01000193) & 0xFFFFFFFF
-    # Son çığ karıştırması
     state ^= (state >> 16)
     state = (state * 0x85EBCA6B) & 0xFFFFFFFF
     state ^= (state >> 13)
     return f"{state:08x}"
 
 
+# Her adımın matematiksel görevini açıklayan Türkçe rehber sözlüğü
+STEP_DESCRIPTIONS = {
+    "Initial Plaintext": "Başlangıç Durumu: Orijinal mesajın ilk 16 baytı (128 bit) 4x4 matrise yerleştirildi.",
+    "Initial Ciphertext": "Ara Katman Girişi: AES-1'den çıkan şifreli blok, AES-2 deşifre katmanına girdi.",
+    "SubBytes": "SubBytes (S-Box): Matristeki her bir bayt, doğrusal olmayan S-Box tablosundaki karşılığıyla değiştirildi.",
+    "InvSubBytes": "InvSubBytes (Ters S-Box): Her bayt, ters S-Box tablosu kullanılarak geri dönüştürüldü.",
+    "ShiftRows": "ShiftRows (Satır Kaydırma): Matris satırları sola doğru kaydırılarak baytların yeri karıştırıldı.",
+    "InvShiftRows": "InvShiftRows (Ters Kaydırma): Kaydırılmış matris satırları sağa doğru eski konumuna alındı.",
+    "MixColumns": "MixColumns (Sütun Karıştırma): Her sütun Galois Cismi GF(2^8) polinomlarıyla çarpılarak yayılım (diffusion) sağlandı.",
+    "InvMixColumns": "InvMixColumns (Ters Sütun): Sütunlar ters Galois polinomlarıyla çarpılarak eski haline getirildi.",
+    "AddRoundKey": "AddRoundKey (Tur Anahtarı): Durum matrisi, bu tura özel türetilen 128-bit alt anahtar ile XOR işlemine sokuldu.",
+    "AddRoundKey (Final)": "Son Tur (Final): Son tur anahtarı ile XOR tamamlandı; bu katmanın çıktısı üretildi."
+}
+
+
 class CryptoMitMSimulator:
     def __init__(self, root):
         self.root = root
         self.root.title("Triple-AES (E-D-E) & Man-in-the-Middle (MitM) Güvenlik Simülatörü")
-        self.root.geometry("1200x810")
+        self.root.geometry("1240x840")
         self.root.configure(bg="#1e1e2e")
 
-        # 3 farklı 128-bit anahtar
         self.k1 = 0x2b7e151628aed2a6abf7158809cf4f3c
         self.k2 = 0x101112131415161718191a1b1c1d1e1f
         self.k3 = 0xa0a1a2a3a4a5a6a7a8a9aaabacadaeaf
         self.triple = TripleAES(self.k1, self.k2, self.k3)
 
-        # Aktif ağ paketi durumu
         self.current_packet = None
         self.seq_counter = 1
+        self.active_trace = []
 
         self._build_ui()
 
@@ -108,7 +116,7 @@ class CryptoMitMSimulator:
         self.btn_send.pack(fill="x", pady=(0, 10))
 
         tk.Label(client_box, text="Giden Paket Başlığı & Yükü:", font=("Segoe UI", 9, "bold"), fg="#a6adc8", bg="#24273a").pack(anchor="w")
-        self.client_packet_view = tk.Text(client_box, height=11, font=("Consolas", 9), bg="#181926", fg="#a6e3a1", state="disabled")
+        self.client_packet_view = tk.Text(client_box, height=10, font=("Consolas", 9), bg="#181926", fg="#a6e3a1", state="disabled")
         self.client_packet_view.pack(fill="both", expand=True, pady=4)
 
         # 2. ORTA PANEL: SALDIRGAN (MitM - EVE)
@@ -119,7 +127,7 @@ class CryptoMitMSimulator:
         self.mitm_status_lbl.pack(anchor="w", pady=(0, 6))
 
         tk.Label(mitm_box, text="Ağda Yakalanan Veri (Düzenleyip Saldırabilirsin):", font=("Segoe UI", 9), fg="#cad3f5", bg="#24273a").pack(anchor="w")
-        self.mitm_payload_edit = tk.Text(mitm_box, height=6, font=("Consolas", 9), bg="#1e2030", fg="#f38ba8", insertbackground="white")
+        self.mitm_payload_edit = tk.Text(mitm_box, height=5, font=("Consolas", 9), bg="#1e2030", fg="#f38ba8", insertbackground="white")
         self.mitm_payload_edit.pack(fill="x", pady=4)
 
         btn_row = tk.Frame(mitm_box, bg="#24273a")
@@ -138,7 +146,7 @@ class CryptoMitMSimulator:
         self.btn_forward.pack(side="right", fill="x", expand=True, padx=(4, 0))
 
         tk.Label(mitm_box, text="Saldırgan Analizi:", font=("Segoe UI", 9, "bold"), fg="#a6adc8", bg="#24273a").pack(anchor="w", pady=(6, 0))
-        self.mitm_analysis = tk.Text(mitm_box, height=7, font=("Consolas", 9), bg="#181926", fg="#f9e2af", state="disabled")
+        self.mitm_analysis = tk.Text(mitm_box, height=6, font=("Consolas", 9), bg="#181926", fg="#f9e2af", state="disabled")
         self.mitm_analysis.pack(fill="both", expand=True, pady=4)
 
         # 3. SAĞ PANEL: SUNUCU (BOB)
@@ -152,13 +160,13 @@ class CryptoMitMSimulator:
         self.server_verdict_lbl.pack(fill="x", pady=(0, 8))
 
         tk.Label(server_box, text="Sunucu Doğrulama ve Deşifre Raporu:", font=("Segoe UI", 9, "bold"), fg="#cad3f5", bg="#24273a").pack(anchor="w")
-        self.server_output = tk.Text(server_box, height=15, font=("Consolas", 9), bg="#181926", fg="#cdd6f4", state="disabled")
+        self.server_output = tk.Text(server_box, height=14, font=("Consolas", 9), bg="#181926", fg="#cdd6f4", state="disabled")
         self.server_output.pack(fill="both", expand=True, pady=4)
 
-        # --- ALT PANEL: GERÇEK 4x4 AES-1 DURUM MATRİSİ İZLEYİCİ ---
+        # --- ALT PANEL: INTERAKTİF TRIPLE-AES (E-D-E) MATRİS İZLEYİCİ ---
         trace_box = tk.LabelFrame(
             self.root,
-            text=" AES-1 Durum Matrisi (4x4) Dönüşüm İzleyici (İlk 128-Bit Blok Adımları) ",
+            text=" Triple-AES (E-D-E) Durum Matrisi Laboratuvarı (Değişen Hücreler Sarı Vurgulanır) ",
             font=("Segoe UI", 9, "bold"),
             fg="#cba6f7",
             bg="#181825",
@@ -170,27 +178,49 @@ class CryptoMitMSimulator:
         trace_inner = tk.Frame(trace_box, bg="#181825")
         trace_inner.pack(fill="x")
 
-        # Sol taraf: Adım seçici açılır menü
+        # Sol: Katman ve Adım Kontrolleri
         left_ctrl = tk.Frame(trace_inner, bg="#181825")
-        left_ctrl.pack(side="left", anchor="n", padx=(0, 25))
+        left_ctrl.pack(side="left", anchor="n", padx=(0, 20))
 
-        tk.Label(left_ctrl, text="Şifreleme Turu ve Adımı:", font=("Segoe UI", 9, "bold"), fg="#cdd6f4", bg="#181825").pack(anchor="w", pady=(0, 4))
-        self.step_combo = ttk.Combobox(left_ctrl, state="readonly", width=44, font=("Consolas", 9))
-        self.step_combo.pack(anchor="w")
+        layer_row = tk.Frame(left_ctrl, bg="#181825")
+        layer_row.pack(anchor="w", pady=(0, 6))
+        tk.Label(layer_row, text="Triple-AES Katmanı:", font=("Segoe UI", 9, "bold"), fg="#cdd6f4", bg="#181825").pack(side="left", padx=(0, 8))
+
+        self.layer_var = tk.StringVar(value="AES1")
+        for lbl, val in [("1. AES-1 (Şifrele)", "AES1"), ("2. AES-2 (Çöz)", "AES2"), ("3. AES-3 (Şifrele)", "AES3")]:
+            tk.Radiobutton(
+                layer_row, text=lbl, variable=self.layer_var, value=val,
+                font=("Segoe UI", 9), fg="#89dceb", bg="#181825", selectcolor="#313244",
+                activebackground="#181825", command=self.on_layer_changed
+            ).pack(side="left", padx=4)
+
+        nav_row = tk.Frame(left_ctrl, bg="#181825")
+        nav_row.pack(anchor="w", pady=(0, 6))
+
+        self.btn_prev_step = tk.Button(nav_row, text="◀ Önceki", font=("Segoe UI", 9, "bold"), bg="#313244", fg="#cdd6f4", command=self.prev_step, padx=8)
+        self.btn_prev_step.pack(side="left", padx=(0, 6))
+
+        self.step_combo = ttk.Combobox(nav_row, state="readonly", width=36, font=("Consolas", 9))
+        self.step_combo.pack(side="left")
         self.step_combo.bind("<<ComboboxSelected>>", self.on_step_selected)
+
+        self.btn_next_step = tk.Button(nav_row, text="Sonraki ▶", font=("Segoe UI", 9, "bold"), bg="#313244", fg="#cdd6f4", command=self.next_step, padx=8)
+        self.btn_next_step.pack(side="left", padx=(6, 0))
 
         self.step_desc_lbl = tk.Label(
             left_ctrl,
-            text="Durum: Matris izlemek için Triple-AES modunda mesaj gönderin.",
-            font=("Segoe UI", 8, "italic"),
-            fg="#a6adc8",
-            bg="#181825"
+            text="Açıklama: Matris dönüşümlerini incelemek için Triple-AES modunda bir mesaj gönderin.",
+            font=("Segoe UI", 9),
+            fg="#a6e3a1",
+            bg="#181825",
+            wraplength=460,
+            justify="left"
         )
-        self.step_desc_lbl.pack(anchor="w", pady=(6, 0))
+        self.step_desc_lbl.pack(anchor="w", pady=(4, 0))
 
-        # Sağ taraf: 4x4 Kare Matris Izgarası
+        # Orta: 4x4 Kare Matris Izgarası
         matrix_container = tk.Frame(trace_inner, bg="#11111b", bd=1, relief="solid", padx=10, pady=6)
-        matrix_container.pack(side="left")
+        matrix_container.pack(side="left", padx=10)
 
         self.matrix_cells = []
         for r in range(4):
@@ -199,17 +229,24 @@ class CryptoMitMSimulator:
                 cell = tk.Label(
                     matrix_container,
                     text="--",
-                    width=5,
+                    width=6,
                     font=("Consolas", 10, "bold"),
-                    fg="#f5c2e7",
+                    fg="#cdd6f4",
                     bg="#1e1e2e",
                     bd=1,
                     relief="ridge",
-                    pady=2
+                    pady=3
                 )
                 cell.grid(row=r, column=c, padx=3, pady=2)
                 row_widgets.append(cell)
             self.matrix_cells.append(row_widgets)
+
+        # Sağ: Renk Lejantı (Açıklama)
+        legend_frame = tk.Frame(trace_inner, bg="#181825", padx=12)
+        legend_frame.pack(side="left", anchor="n")
+        tk.Label(legend_frame, text="Hücre Renk Anlamları:", font=("Segoe UI", 9, "bold"), fg="#cdd6f4", bg="#181825").pack(anchor="w", pady=(0, 4))
+        tk.Label(legend_frame, text="■ Sarı Hücre: Bu adımda değeri değişen bayt", font=("Segoe UI", 8, "bold"), fg="#f9e2af", bg="#181825").pack(anchor="w")
+        tk.Label(legend_frame, text="■ Gri Hücre: Önceki adımla aynı kalan bayt", font=("Segoe UI", 8), fg="#a6adc8", bg="#181825").pack(anchor="w", pady=(2, 0))
 
     def _set_text(self, widget, text):
         widget.config(state="normal")
@@ -220,7 +257,7 @@ class CryptoMitMSimulator:
     def _clear_matrix_grid(self):
         for r in range(4):
             for c in range(4):
-                self.matrix_cells[r][c].config(text="--", fg="#6c7086")
+                self.matrix_cells[r][c].config(text="--", fg="#6c7086", bg="#1e1e2e")
 
     def send_from_client(self):
         plaintext = self.client_input.get("1.0", "end").strip()
@@ -234,13 +271,14 @@ class CryptoMitMSimulator:
         if is_secure:
             payload = encrypt_text(self.triple, plaintext)
             protocol_label = "IPsec-ESP + Triple-AES (E-D-E)"
-            self._populate_trace_steps()
+            self.on_layer_changed()
         else:
             payload = plaintext
             protocol_label = "RAW TCP / Plaintext (Korumasız)"
+            self.active_trace = []
             self.step_combo["values"] = []
             self.step_combo.set("")
-            self.step_desc_lbl.config(text="Şifresiz modda AES matris dönüşümü uygulanmadı.")
+            self.step_desc_lbl.config(text="Açıklama: Şifresiz modda AES matris dönüşümü uygulanmadı.")
             self._clear_matrix_grid()
 
         integrity_tag = compute_integrity_tag(payload)
@@ -369,27 +407,59 @@ class CryptoMitMSimulator:
                 )
             self._set_text(self.server_output, report)
 
-    def _populate_trace_steps(self):
-        if not self.triple.aes1.trace:
+    def on_layer_changed(self):
+        layer = self.layer_var.get()
+        if layer == "AES1":
+            self.active_trace = self.triple.aes1.trace
+        elif layer == "AES2":
+            self.active_trace = self.triple.aes2.trace
+        else:
+            self.active_trace = self.triple.aes3.trace
+
+        if not self.active_trace:
             return
+
         options = [
             f"Adım {idx+1:02d} | Tur {item['round']:02d} - {item['step']}"
-            for idx, item in enumerate(self.triple.aes1.trace)
+            for idx, item in enumerate(self.active_trace)
         ]
         self.step_combo["values"] = options
-        self.step_combo.current(len(options) - 1)
+        self.step_combo.current(0)  # Başlangıçtan itibaren adım adım ilerlemek için 1. adımı seç
         self.on_step_selected()
+
+    def prev_step(self):
+        idx = self.step_combo.current()
+        if idx > 0:
+            self.step_combo.current(idx - 1)
+            self.on_step_selected()
+
+    def next_step(self):
+        idx = self.step_combo.current()
+        if 0 <= idx < len(self.active_trace) - 1:
+            self.step_combo.current(idx + 1)
+            self.on_step_selected()
 
     def on_step_selected(self, event=None):
         idx = self.step_combo.current()
-        if idx < 0 or idx >= len(self.triple.aes1.trace):
+        if idx < 0 or idx >= len(self.active_trace):
             return
-        item = self.triple.aes1.trace[idx]
-        m = item["matrix"]
+
+        current_item = self.active_trace[idx]
+        curr_m = current_item["matrix"]
+        prev_m = self.active_trace[idx - 1]["matrix"] if idx > 0 else None
+
         for r in range(4):
             for c in range(4):
-                self.matrix_cells[r][c].config(text=f"0x{m[r][c]}", fg="#f5c2e7")
-        self.step_desc_lbl.config(text=f"Gösterilen Durum: Tur {item['round']} -> {item['step']}")
+                val = curr_m[r][c]
+                # Önceki adıma göre değeri değişen hücreleri sarı ile vurgula
+                if prev_m and val != prev_m[r][c]:
+                    self.matrix_cells[r][c].config(text=f"0x{val}", fg="#11111b", bg="#f9e2af")
+                else:
+                    self.matrix_cells[r][c].config(text=f"0x{val}", fg="#cdd6f4", bg="#1e1e2e")
+
+        step_name = current_item["step"]
+        desc = STEP_DESCRIPTIONS.get(step_name, f"Tur {current_item['round']} - {step_name} işlemi uygulandı.")
+        self.step_desc_lbl.config(text=f"Açıklama: {desc}")
 
 
 if __name__ == "__main__":
