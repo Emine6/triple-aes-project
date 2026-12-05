@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Triple-AES ve MitM Laboratuvarı</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: kontrol odası — sakin, teknik, alarm anlarında net
+   IDEA: bir ağ güvenliği kontrol paneli; veri bloğu fiziksel bir çip gibi katmanlardan geçer
+   PICTURE: her sahnenin merkezinde canlı çalışan mekanizma (boru hattı, 4x4 matris, ağ hattı)
+   COLOUR and TYPE: çelik #d5dbe0 / gece #16191c, siyah-beyaz, alarm kırmızısı #e8251a; Inter Tight + Inter + JetBrains Mono
+   LAYOUT: üstte sekmeler, altında tek baskın sahne, yanında ince bilgi şeritleri */
+:root{color-scheme:light dark;--bg:light-dark(#eef1f3,#0f1214);--panel:light-dark(#d5dbe0,#16191c);--card:light-dark(#ffffff,#1d2125);--line:light-dark(#b9c1c8,#2c3237);--ink:light-dark(#0c0e10,#eef1f3);--mute:light-dark(#4a535b,#98a2ab);--red:#e8251a;--ok:light-dark(#1d7f57,#3fbf86);--key:light-dark(#9a6a00,#f0b429);--enc:light-dark(#0b5cad,#5aa9ff);--dec:light-dark(#7a3fb0,#c08cff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;line-height:1.1;margin:0;text-wrap:balance}
+.mono{font-family:"JetBrains Mono",Consolas,monospace}
+button,input,textarea,select{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+.btn:hover{border-color:var(--ink)}.btn:focus-visible,input:focus-visible,textarea:focus-visible,.tab:focus-visible{outline:3px solid var(--enc);outline-offset:2px}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}.btn.warn{background:var(--red);color:#fff;border-color:var(--red)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.lbl{font-size:13px;color:var(--mute);font-weight:600}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(3vw,14px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+header .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding-block:12px}
+header h1{font-size:20px}header p{margin:0;font-size:13px;color:var(--mute)}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.tab{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid transparent;background:none;cursor:pointer;font-weight:600;color:var(--mute)}
+.tab[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.tab:not([aria-selected=true]):hover{border-color:var(--line);color:var(--ink)}
+.view{display:none;padding-block:24px 56px}.view.on{display:block}
+.vhead{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-bottom:18px}
+.vhead h2{font-size:clamp(28px,3.4vw,40px)}.vhead p{margin:6px 0 0;color:var(--mute);max-width:68ch}
+</style>
+<header>
+  <div class="wrap">
+    <div><h1>Triple-AES ve Ortadaki Adam Laboratuvarı</h1><p>Bitirme projesi · etkileşimli kriptografi simülatörü</p></div>
+    <nav role="tablist">
+      <button class="tab" role="tab" data-v="triple">1 · Triple-AES akışı</button>
+      <button class="tab" role="tab" data-v="aes-rounds">2 · AES'in içi</button>
+      <button class="tab" role="tab" data-v="mitm">3 · Ağ saldırısı (MitM)</button>
+    </nav>
+  </div>
+</header>
+
+<!-- ============ SAHNE 1: TRIPLE-AES ============ -->
+<style>
+.ctrl{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+.ctrl textarea{width:100%;min-height:76px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:10px 12px;font-size:16px;resize:vertical}
+.keys{display:grid;gap:8px}
+.krow{display:grid;grid-template-columns:34px minmax(0,1fr) 44px;gap:8px;align-items:center}
+.krow b{font-family:"JetBrains Mono",monospace;color:var(--key)}
+.krow input{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font:500 14px "JetBrains Mono",monospace}
+.krow input:disabled{opacity:.55}
+.icon{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer;display:grid;place-items:center}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:44px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--ink)}
+.speed{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
+.speed input{width:110px;accent-color:var(--ink)}
+
+.pipe{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:30px 18px 22px;overflow:hidden}
+.flow{display:flex;align-items:center;gap:6px}.flow>.arrow{flex:1 1 16px}
+.node{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+.node .cap{font-size:13px;font-weight:600;color:var(--mute)}
+.node .hx{font:500 11px/1.35 "JetBrains Mono",monospace;color:var(--mute);width:104px;word-break:break-all;min-height:30px}
+.mini{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;width:96px;height:96px;padding:5px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.mini i{border-radius:4px;background:var(--line);transition:background .35s}
+.box{width:132px;border-radius:16px;border:2px solid var(--line);background:var(--card);padding:14px 10px 12px;display:flex;flex-direction:column;align-items:center;gap:6px;transition:border-color .3s,box-shadow .3s,transform .3s}
+.box .op{font:700 13px "Inter Tight",Inter,sans-serif;padding:3px 10px;border-radius:999px;color:#fff}
+.box .op.E{background:var(--enc)}.box .op.D{background:var(--dec)}
+.box h3{font-size:19px}.box .k{font:700 12px "JetBrains Mono",monospace;color:var(--key)}
+.box.act{border-color:var(--ink);box-shadow:0 0 0 6px color-mix(in srgb,var(--ink) 12%,transparent);transform:translateY(-4px)}
+.ring{width:54px;height:54px}.ring circle{fill:none;stroke-width:5}
+.ring .bg{stroke:var(--line)}.ring .fg{stroke:var(--ink);stroke-linecap:round;transform:rotate(-90deg);transform-origin:50% 50%;transition:stroke-dashoffset .12s}
+.ring text{font:700 13px "JetBrains Mono",monospace;fill:var(--ink)}
+.peek{font-size:12px;font-weight:600;background:none;border:0;color:var(--enc);cursor:pointer;min-height:32px;text-decoration:underline}
+.arrow{height:2px;min-width:14px;width:100%;background:repeating-linear-gradient(90deg,var(--mute) 0 6px,transparent 6px 11px);background-size:22px 2px;animation:dash 1s linear infinite}
+.pipe.rev .arrow{animation-direction:reverse}
+@keyframes dash{to{background-position:22px 0}}
+.chip{position:absolute;left:0;top:0;width:96px;height:96px;display:grid;grid-template-columns:repeat(4,1fr);gap:3px;padding:5px;border-radius:12px;background:var(--ink);box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;pointer-events:none;z-index:3}
+.chip i{border-radius:4px;transition:background .1s}
+.out{margin-top:16px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
+.out code{display:block;font:500 13px/1.5 "JetBrains Mono",monospace;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow-wrap:anywhere;min-height:44px}
+.note{font-size:14px;color:var(--mute);margin-top:8px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px}
+.grid2 h3{font-size:20px;margin-bottom:6px}.grid2 p{margin:0 0 10px;color:var(--mute);font-size:15px}
+.bits{display:grid;grid-template-columns:repeat(32,1fr);gap:2px;margin:8px 0}
+.bits i{aspect-ratio:1;border-radius:2px;background:var(--line);transition:background .2s}
+.bits i.one{background:color-mix(in srgb,var(--ink) 55%,transparent)}.bits i.diff{background:var(--red)}
+.big-num{font:700 clamp(28px,4vw,40px) "Inter Tight",Inter,sans-serif;line-height:1}
+.mitm-d svg{width:100%;height:auto;display:block}
+.eq{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg);font-size:14px;display:none}
+@media(max-width:1000px){.flow{flex-direction:column}.flow>.arrow{flex:none}.arrow{width:2px;height:22px;min-width:0;background:repeating-linear-gradient(180deg,var(--mute) 0 6px,transparent 6px 11px)}.node .hx{width:220px;min-height:0}}@media(max-width:900px){.ctrl,.grid2{grid-template-columns:1fr}}
+</style>
+<section class="view wrap" id="v-triple">
+  <div class="vhead">
+    <div><h2>Bir blok, üç AES katmanı: Şifrele → Çöz → Şifrele</h2>
+    <p>Mesajın ilk 16 baytı renkli bir çip olarak katmanlardan geçer. Benzer renkler düzenli veriyi, dağınık renkler şifrelenmiş veriyi gösterir.</p></div>
+  </div>
+  <div class="ctrl">
+    <div class="card">
+      <label class="lbl" for="msg">Gönderilecek mesaj</label>
+      <textarea id="msg">Transfer Onayı: 25.000 TL</textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn pri" id="bEnc">Şifrele ▶</button>
+        <button class="btn" id="bDec">◀ Geri çöz</button>
+        <label class="speed">Hız <input type="range" id="spd1" min="0.4" max="3" step="0.1" value="1"></label>
+      </div>
+    </div>
+    <div class="card keys">
+      <span class="lbl">128-bit anahtarlar (hex)</span>
+      <div class="krow"><b>K1</b><input id="k1" maxlength="32" spellcheck="false"><button class="icon" data-rnd="k1" aria-label="K1 rastgele">↻</button></div>
+      <div class="krow"><b>K2</b><input id="k2" maxlength="32" spellcheck="false"><button class="icon" data-rnd="k2" aria-label="K2 rastgele">↻</button></div>
+      <div class="krow"><b>K3</b><input id="k3" maxlength="32" spellcheck="false"><button class="icon" data-rnd="k3" aria-label="K3 rastgele">↻</button></div>
+      <label class="chk"><input type="checkbox" id="same"> K1 = K2 = K3 (geriye uyumluluk deneyi)</label>
+    </div>
+  </div>
+
+  <div class="pipe" id="pipe">
+    <div class="flow">
+      <div class="node"><span class="cap" id="cap0">Düz metin (P)</span><div class="mini" id="g0"></div><span class="hx" id="h0"></span></div>
+      <div class="arrow"></div>
+      <div class="box" id="x0"><span class="op E">ŞİFRELE</span><h3>AES-1</h3><span class="k">K1</span><svg class="ring" viewBox="0 0 54 54"><circle class="bg" cx="27" cy="27" r="22"/><circle class="fg" cx="27" cy="27" r="22"/><text x="27" y="32" text-anchor="middle">0</text></svg><button class="peek" data-layer="0">İçine bak</button></div>
+      <div class="arrow"></div>
+      <div class="node"><span class="cap">Ara değer C1</span><div class="mini" id="g1"></div><span class="hx" id="h1"></span></div>
+      <div class="arrow"></div>
+      <div class="box" id="x1"><span class="op D">ÇÖZ</span><h3>AES-2</h3><span class="k">K2</span><svg class="ring" viewBox="0 0 54 54"><circle class="bg" cx="27" cy="27" r="22"/><circle class="fg" cx="27" cy="27" r="22"/><text x="27" y="32" text-anchor="middle">0</text></svg><button class="peek" data-layer="1">İçine bak</button></div>
+      <div class="arrow"></div>
+      <div class="node"><span class="cap">Ara değer C2</span><div class="mini" id="g2"></div><span class="hx" id="h2"></span></div>
+      <div class="arrow"></div>
+      <div class="box" id="x2"><span class="op E">ŞİFRELE</span><h3>AES-3</h3><span class="k">K3</span><svg class="ring" viewBox="0 0 54 54"><circle class="bg" cx="27" cy="27" r="22"/><circle class="fg" cx="27" cy="27" r="22"/><text x="27" y="32" text-anchor="middle">0</text></svg><button class="peek" data-layer="2">İçine bak</button></div>
+      <div class="arrow"></div>
+      <div class="node"><span class="cap" id="cap3">Şifreli metin (C)</span><div class="mini" id="g3"></div><span class="hx" id="h3"></span></div>
+    </div>
+    <div class="chip" id="chip"></div>
+  </div>
+  <div class="out">
+    <div><span class="lbl" id="outLbl">Tüm mesajın şifreli hali</span><code id="outHex"></code></div>
+    <button class="btn" id="bCopy" style="align-self:end">Kopyala</button>
+  </div>
+  <div class="note" id="blkNote"></div>
+  <div class="eq" id="eqNote"></div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Çığ etkisi: tek bit, yarım blok</h3>
+      <p>Düz metnin tek bir bitini çevirip iki şifreli çıktıyı karşılaştır. İyi bir şifrede bitlerin yaklaşık yarısı değişir.</p>
+      <div class="row"><button class="btn" id="bAva">1 bit çevir ve karşılaştır</button><span class="big-num" id="avaN">–</span><span class="lbl" id="avaT"></span></div>
+      <div class="lbl" style="margin-top:10px">Orijinal çıktı (128 bit)</div><div class="bits" id="bitA"></div>
+      <div class="lbl">1 bit değişik girişin çıktısı · kırmızı = farklı bit</div><div class="bits" id="bitB"></div>
+    </div>
+    <div class="card mitm-d">
+      <h3>Neden 2 değil de 3 katman?</h3>
+      <p>Çift AES (2×128 bit anahtar) <b>Meet-in-the-Middle</b> saldırısına açıktır: saldırgan P'yi tüm K1'lerle şifreleyip, C'yi tüm K2'lerle çözer ve ortada eşleşeni arar. Böylece 2²⁵⁶ yerine yaklaşık 2¹²⁹ işlemle kırılır. Üçüncü katman bu kısayolu kapatır.</p>
+      <svg viewBox="0 0 420 120" role="img" aria-label="Meet-in-the-Middle saldırı şeması">
+        <rect x="4" y="44" width="56" height="32" rx="8" fill="none" stroke="currentColor"/><text x="32" y="65" text-anchor="middle" font-size="14" fill="currentColor" font-family="JetBrains Mono,monospace">P</text>
+        <rect x="360" y="44" width="56" height="32" rx="8" fill="none" stroke="currentColor"/><text x="388" y="65" text-anchor="middle" font-size="14" fill="currentColor" font-family="JetBrains Mono,monospace">C</text>
+        <g stroke="var(--enc)" stroke-width="1.5" fill="none"><path d="M60 60 C110 10 150 20 190 30"/><path d="M60 60 C110 40 150 50 190 50"/><path d="M60 60 C110 80 150 80 190 70"/><path d="M60 60 C110 110 150 100 190 90"/></g>
+        <g stroke="var(--dec)" stroke-width="1.5" fill="none"><path d="M360 60 C310 10 270 20 230 30"/><path d="M360 60 C310 40 270 50 230 50"/><path d="M360 60 C310 80 270 80 230 70"/><path d="M360 60 C310 110 270 100 230 90"/></g>
+        <circle cx="210" cy="50" r="10" fill="var(--red)"/><text x="210" y="16" text-anchor="middle" font-size="12" fill="currentColor">ortada eşleşme</text>
+        <text x="110" y="116" text-anchor="middle" font-size="11" fill="var(--enc)">E_K1(P) tablosu</text><text x="310" y="116" text-anchor="middle" font-size="11" fill="var(--dec)">D_K2(C) tablosu</text>
+      </svg>
+      <p style="margin-top:8px"><b>Not:</b> Meet-in-the-Middle bir şifre kırma saldırısıdır; 3. sekmedeki <b>Man-in-the-Middle</b> ise ağ trafiğine araya girme saldırısıdır. Jüride ikisini ayırmak iyi puan getirir.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SAHNE 2: AES TURLARI ============ -->
+<style>
+.layers{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.layers .tab{border-color:var(--line)}
+.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.stagebox{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:28px;display:flex;flex-direction:column;align-items:center;gap:14px}
+.bigwrap{position:relative;width:min(100%,380px)}
+.big{position:relative;width:100%;aspect-ratio:1}
+.cell{position:absolute;width:calc(25% - 8px);height:calc(25% - 8px);margin:4px;border-radius:12px;display:grid;place-items:center;font:700 clamp(15px,2.4vw,22px) "JetBrains Mono",monospace;color:#fff;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.15);backface-visibility:hidden;transition:background .25s}
+.cell.ko{color:#1b1400}
+.kov{position:absolute;inset:0;pointer-events:none}
+.kov .cell{background:#f0b429!important;color:#1b1400;opacity:.92}
+.colhl{position:absolute;top:0;height:100%;width:25%;border-radius:14px;border:3px solid var(--ink);opacity:0;pointer-events:none}
+.rowtag{position:absolute;right:-46px;width:40px;font:600 12px "JetBrains Mono",monospace;color:var(--mute);display:flex;align-items:center;height:25%}
+.coltag{display:grid;grid-template-columns:repeat(4,1fr);width:min(100%,380px);font:600 11px "JetBrains Mono",monospace;color:var(--mute);text-align:center}
+.xor{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:700 72px "Inter Tight",Inter,sans-serif;color:var(--key);opacity:0;pointer-events:none;text-shadow:0 4px 18px rgba(0,0,0,.4)}
+.player{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.side h3{font-size:clamp(26px,3vw,34px)}
+.side .rnd{font:600 13px "JetBrains Mono",monospace;color:var(--mute)}
+.side .desc{font-size:16px;margin:10px 0 14px}
+.ctx{background:var(--bg);border-radius:12px;padding:14px;min-height:150px}
+.sbox{display:grid;grid-template-columns:repeat(16,1fr);gap:1px;max-width:340px}
+.sbox i{aspect-ratio:1;border-radius:1px}
+.sbox i.hit{outline:2px solid var(--ink);outline-offset:0;transform:scale(1.8);z-index:2;position:relative;border-radius:2px}
+.lookup{font:600 15px "JetBrains Mono",monospace;margin-top:10px}
+.mtx{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font:600 13px "JetBrains Mono",monospace}
+.mtx table{border-collapse:collapse;border-left:2px solid var(--ink);border-right:2px solid var(--ink)}
+.mtx td{padding:2px 7px;text-align:center}
+.rk{display:grid;grid-template-columns:repeat(4,44px);gap:4px}
+.rk span{height:34px;border-radius:7px;display:grid;place-items:center;background:#f0b429;color:#1b1400;font:700 13px "JetBrains Mono",monospace}
+.tl{margin-top:16px;display:flex;gap:6px;overflow-x:auto;padding:4px 2px 10px}
+.tl .g{flex:none;display:flex;flex-direction:column;gap:4px;align-items:center}
+.tl .g b{font:600 11px "JetBrains Mono",monospace;color:var(--mute)}
+.tl .g div{display:flex;gap:3px}
+.tl button{width:26px;height:26px;border-radius:6px;border:1px solid var(--line);background:var(--card);cursor:pointer;font:700 10px "JetBrains Mono",monospace;color:var(--mute);padding:0}
+.tl button.cur{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tl button.done{background:color-mix(in srgb,var(--ink) 18%,var(--card))}
+.legend{font-size:12px;color:var(--mute)}
+@media(max-width:900px){.lab{grid-template-columns:1fr}.rowtag{display:none}}
+</style>
+<section class="view wrap" id="v-aes-rounds">
+  <div class="vhead">
+    <div><h2>AES'in içinde: 10 tur, 4 hamle</h2>
+    <p>Durum matrisi her adımda gerçekten hareket eder: baytlar S-Box'tan geçerken döner, satırlar kayar, sütunlar karışır, tur anahtarı üstüne iner.</p></div>
+  </div>
+  <div class="layers" id="layers"></div>
+  <div class="lab">
+    <div class="stagebox">
+      <div class="coltag"><span>sütun 0</span><span>sütun 1</span><span>sütun 2</span><span>sütun 3</span></div>
+      <div class="bigwrap">
+        <div class="big" id="big"></div>
+        <div class="kov" id="kov"></div>
+        <div class="colhl" id="colhl"></div>
+        <div class="xor" id="xor">⊕</div>
+        <div class="rowtag" style="top:0">satır 0</div><div class="rowtag" style="top:25%">satır 1</div><div class="rowtag" style="top:50%">satır 2</div><div class="rowtag" style="top:75%">satır 3</div>
+      </div>
+      <div class="player">
+        <button class="icon" id="pFirst" aria-label="Başa dön">⏮</button>
+        <button class="icon" id="pPrev" aria-label="Önceki adım">◀</button>
+        <button class="btn pri" id="pPlay" style="min-width:130px;justify-content:center">▶ Oynat</button>
+        <button class="icon" id="pNext" aria-label="Sonraki adım">▶</button>
+        <button class="icon" id="pLast" aria-label="Sona git">⏭</button>
+        <label class="speed">Hız <input type="range" id="spd2" min="0.4" max="3" step="0.1" value="1"></label>
+      </div>
+      <div class="legend">Renk = bayt değeri. Düz metin baytları benzer tonlarda, şifreli baytlar tüm renk yelpazesine dağılır.</div>
+    </div>
+    <div class="card side">
+      <div class="rnd" id="sRnd"></div>
+      <h3 id="sName"></h3>
+      <p class="desc" id="sDesc"></p>
+      <div class="ctx" id="ctx"></div>
+    </div>
+  </div>
+  <div class="tl" id="tl"></div>
+</section>
+
+<!-- ============ SAHNE 3: MitM ============ -->
+<style>
+.mctl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;background:var(--bg);padding:4px;border-radius:12px;border:1px solid var(--line)}
+.seg button{min-height:52px;border:0;border-radius:9px;background:none;cursor:pointer;font-weight:600;font-size:14px;line-height:1.2;padding:4px 6px}
+.seg button small{display:block;font-weight:500;font-size:12px;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}.seg button[aria-pressed=true] small{color:inherit;opacity:.75}
+.switch{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:600}
+.switch input{appearance:none;width:52px;height:30px;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:background .2s}
+.switch input::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .2s}
+.switch input:checked{background:var(--red)}.switch input:checked::after{left:25px}
+.minput{display:flex;gap:8px;margin-top:10px}
+.minput input{flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 12px;font-size:16px}
+.net{position:relative;height:300px;background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.net svg.wire{position:absolute;inset:0;width:100%;height:100%}
+.wire path{fill:none;stroke-width:3;stroke-dasharray:8 8;animation:flow 1.2s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-32}}
+.who{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;transition:opacity .4s,filter .4s}
+.who svg{width:86px;height:86px}
+.who b{font-family:"Inter Tight",Inter,sans-serif;font-size:16px}.who span{font-size:12px;color:var(--mute)}
+.who.off{opacity:.25;filter:grayscale(1)}
+.who .bubble{position:absolute;bottom:100%;margin-bottom:6px;white-space:nowrap;background:var(--red);color:#fff;font:700 12px Inter;padding:4px 10px;border-radius:999px;opacity:0;transform:translateY(6px);transition:.3s}
+.who .bubble.show{opacity:1;transform:none}.who .bubble.ok{background:var(--ink);color:var(--bg)}
+.pkt{position:absolute;left:0;top:0;width:64px;height:46px;opacity:0;z-index:4;pointer-events:none}
+.pkt svg{width:100%;height:100%;filter:drop-shadow(0 6px 10px rgba(0,0,0,.35))}
+.pkt .tag{position:absolute;right:-8px;top:-10px;background:#f0b429;color:#1b1400;font:700 10px "JetBrains Mono",monospace;padding:2px 5px;border-radius:5px;display:none}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+.cols3 h3{font-size:18px;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.log{font:500 12.5px/1.6 "JetBrains Mono",monospace;background:var(--bg);border-radius:10px;padding:10px 12px;min-height:150px;overflow-wrap:anywhere;white-space:pre-wrap}
+.log .ln{opacity:0;animation:in .35s forwards}
+@keyframes in{to{opacity:1}}
+.eve textarea{width:100%;min-height:84px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:8px 10px;font:500 13px/1.5 "JetBrains Mono",monospace;resize:vertical}
+.eve .row{margin-top:8px}
+.eve .btn{min-height:40px;padding:0 12px;font-size:14px}
+.read{padding:8px 10px;border-radius:10px;font-weight:600;font-size:14px;margin-bottom:8px}
+.read.bad{background:color-mix(in srgb,var(--red) 16%,transparent);color:var(--red)}
+.read.good{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.verdict{border-radius:12px;padding:12px 14px;font:700 17px "Inter Tight",Inter,sans-serif;margin-bottom:8px;background:var(--bg);color:var(--mute)}
+.verdict.ok{background:var(--ok);color:#fff}.verdict.bad{background:var(--red);color:#fff}.verdict.warn{background:#f0b429;color:#1b1400}
+.shake{animation:shake .45s}
+@keyframes shake{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
+.lesson{margin-top:16px;display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:12px 20px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;font-weight:700;font-size:14px;background:var(--bg)}
+.pill.y{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}.pill.n{background:color-mix(in srgb,var(--red) 16%,transparent);color:var(--red)}
+.lesson p{margin:0;font-size:15px}
+.hist{margin-top:16px}
+.hist table{width:100%;border-collapse:collapse;font-size:14px}
+.hist th,.hist td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+.hist th{font-size:13px;color:var(--mute)}
+@media(max-width:600px){.who span{display:none}header{position:static}}@media(max-width:900px){.mctl,.cols3,.lesson{grid-template-columns:1fr}.who svg{width:60px;height:60px}.net{height:260px}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+</style>
+<section class="view wrap" id="v-mitm">
+  <div class="vhead">
+    <div><h2>Alice'ten Bob'a giden paketi Eve yakalarsa ne olur?</h2>
+    <p>Kanal korumasını seç, saldırganı hatta ekle ya da çıkar, mesajı gönder. Paket Eve'de durduğunda ne yapacağına sen karar ver.</p></div>
+  </div>
+  <div class="mctl">
+    <div class="card">
+      <span class="lbl">Kanal koruması</span>
+      <div class="seg" id="seg" style="margin-top:6px">
+        <button data-m="plain" aria-pressed="false">Şifresiz<small>açık metin</small></button>
+        <button data-m="enc" aria-pressed="true">Triple-AES<small>sadece gizlilik</small></button>
+        <button data-m="mac" aria-pressed="false">Triple-AES + MAC<small>gizlilik + bütünlük</small></button>
+      </div>
+    </div>
+    <div class="card">
+      <label class="switch"><input type="checkbox" id="eveOn" checked> Saldırgan (Eve) hatta</label>
+      <div class="minput"><input id="mmsg" value="Transfer Onayı: 25.000 TL" aria-label="Mesaj"><button class="btn pri" id="bSend">Gönder ➔</button></div>
+    </div>
+  </div>
+
+  <div class="net" id="net">
+    <svg class="wire" id="wire"><path id="wpath" stroke="var(--mute)"/></svg>
+    <div class="who" id="nA" style="left:9%;top:38%"><div class="bubble" id="bA"></div>
+      <svg viewBox="0 0 86 86"><rect x="14" y="16" width="58" height="38" rx="5" fill="var(--card)" stroke="var(--enc)" stroke-width="3"/><rect x="20" y="22" width="46" height="26" rx="2" fill="color-mix(in srgb,var(--enc) 25%,transparent)"/><path d="M6 62h74l-6 8H12z" fill="var(--enc)"/></svg>
+      <b>Alice</b><span>gönderici · 192.168.1.10</span></div>
+    <div class="who" id="nE" style="left:50%;top:70%"><div class="bubble" id="bE"></div>
+      <svg viewBox="0 0 86 86"><path d="M43 8c-16 0-26 13-26 28v12c0 4-4 8-4 14h60c0-6-4-10-4-14V36C69 21 59 8 43 8z" fill="var(--ink)"/><ellipse cx="43" cy="40" rx="14" ry="16" fill="var(--panel)"/><circle cx="37" cy="40" r="2.6" fill="var(--red)"/><circle cx="49" cy="40" r="2.6" fill="var(--red)"/><circle cx="66" cy="62" r="10" fill="none" stroke="var(--red)" stroke-width="4"/><path d="M73 69l8 8" stroke="var(--red)" stroke-width="5" stroke-linecap="round"/><rect x="13" y="62" width="44" height="14" rx="4" fill="var(--ink)"/></svg>
+      <b>Eve</b><span>ortadaki adam</span></div>
+    <div class="who" id="nB" style="left:91%;top:38%"><div class="bubble" id="bB"></div>
+      <svg viewBox="0 0 86 86"><rect x="20" y="10" width="46" height="66" rx="6" fill="var(--card)" stroke="var(--ok)" stroke-width="3"/><rect x="27" y="20" width="32" height="8" rx="2" fill="var(--ok)"/><rect x="27" y="34" width="32" height="8" rx="2" fill="var(--ok)" opacity=".6"/><rect x="27" y="48" width="32" height="8" rx="2" fill="var(--ok)" opacity=".35"/><circle cx="43" cy="66" r="3" fill="var(--ok)"/></svg>
+      <b>Bob</b><span>alıcı · 192.168.1.20</span></div>
+    <div class="pkt" id="pkt"><svg viewBox="0 0 64 46"><rect x="2" y="2" width="60" height="42" rx="6" id="pkBody" fill="#fff" stroke="#222" stroke-width="2"/><path d="M4 6l28 20L60 6" fill="none" stroke="#222" stroke-width="2" id="pkFlap"/><g id="pkLock" style="display:none"><rect x="23" y="22" width="18" height="14" rx="3" fill="#f0b429"/><path d="M27 22v-4a5 5 0 0110 0v4" fill="none" stroke="#f0b429" stroke-width="3"/></g></svg><span class="tag" id="pkTag">MAC</span></div>
+  </div>
+
+  <div class="cols3">
+    <div class="card"><h3><span class="dot" style="background:var(--enc)"></span>Alice · paket hazırlığı</h3><div class="log" id="logA">Gönder'e bas.</div></div>
+    <div class="card eve"><h3><span class="dot" style="background:var(--red)"></span>Eve · yakalanan paket</h3>
+      <div id="eveRead"></div>
+      <textarea id="eveTx" disabled spellcheck="false" aria-label="Yakalanan veri"></textarea>
+      <div class="row"><button class="btn" id="eQuick" disabled>Hazır saldırı</button><label class="chk" id="eReLbl" style="display:none"><input type="checkbox" id="eRe"> Etiketi yeniden hesapla</label></div>
+      <div class="row"><button class="btn" id="eFwd" disabled>Dokunmadan ilet</button><button class="btn warn" id="eMod" disabled>Değiştir ve ilet</button></div>
+      <div class="note" id="eveErr" style="color:var(--red)"></div>
+    </div>
+    <div class="card"><h3><span class="dot" style="background:var(--ok)"></span>Bob · doğrulama</h3><div class="verdict" id="verdict">Paket bekleniyor</div><div class="log" id="logB"></div></div>
+  </div>
+
+  <div class="card lesson" id="lesson" style="display:none">
+    <span class="pill" id="pC">Gizlilik</span><span class="pill" id="pI">Bütünlük</span><p id="lessonT"></p>
+  </div>
+  <div class="card hist"><h3 style="font-size:18px;margin-bottom:6px">Deney geçmişi</h3>
+    <table class="stack"><thead><tr><th>#</th><th>Koruma</th><th>Eve</th><th>Eve'nin hamlesi</th><th>Sonuç</th></tr></thead><tbody id="hist"><tr><td colspan="5" style="color:var(--mute)">Henüz deney yok. Altı farklı durumu sırayla dene: 3 koruma × Eve'nin 2 hamlesi.</td></tr></tbody></table>
+  </div>
+</section>
+
+<script>
+// ===== AES-128 + Triple-AES (E-D-E) — crypto_core.py'nin JavaScript karşılığı =====
+// Durum (state) 16 baytlık dizi, sütun-öncelikli: index = sütun*4 + satır (AES standardı).
+const SBOX = [
+0x63,0x7C,0x77,0x7B,0xF2,0x6B,0x6F,0xC5,0x30,0x01,0x67,0x2B,0xFE,0xD7,0xAB,0x76,
+0xCA,0x82,0xC9,0x7D,0xFA,0x59,0x47,0xF0,0xAD,0xD4,0xA2,0xAF,0x9C,0xA4,0x72,0xC0,
+0xB7,0xFD,0x93,0x26,0x36,0x3F,0xF7,0xCC,0x34,0xA5,0xE5,0xF1,0x71,0xD8,0x31,0x15,
+0x04,0xC7,0x23,0xC3,0x18,0x96,0x05,0x9A,0x07,0x12,0x80,0xE2,0xEB,0x27,0xB2,0x75,
+0x09,0x83,0x2C,0x1A,0x1B,0x6E,0x5A,0xA0,0x52,0x3B,0xD6,0xB3,0x29,0xE3,0x2F,0x84,
+0x53,0xD1,0x00,0xED,0x20,0xFC,0xB1,0x5B,0x6A,0xCB,0xBE,0x39,0x4A,0x4C,0x58,0xCF,
+0xD0,0xEF,0xAA,0xFB,0x43,0x4D,0x33,0x85,0x45,0xF9,0x02,0x7F,0x50,0x3C,0x9F,0xA8,
+0x51,0xA3,0x40,0x8F,0x92,0x9D,0x38,0xF5,0xBC,0xB6,0xDA,0x21,0x10,0xFF,0xF3,0xD2,
+0xCD,0x0C,0x13,0xEC,0x5F,0x97,0x44,0x17,0xC4,0xA7,0x7E,0x3D,0x64,0x5D,0x19,0x73,
+0x60,0x81,0x4F,0xDC,0x22,0x2A,0x90,0x88,0x46,0xEE,0xB8,0x14,0xDE,0x5E,0x0B,0xDB,
+0xE0,0x32,0x3A,0x0A,0x49,0x06,0x24,0x5C,0xC2,0xD3,0xAC,0x62,0x91,0x95,0xE4,0x79,
+0xE7,0xC8,0x37,0x6D,0x8D,0xD5,0x4E,0xA9,0x6C,0x56,0xF4,0xEA,0x65,0x7A,0xAE,0x08,
+0xBA,0x78,0x25,0x2E,0x1C,0xA6,0xB4,0xC6,0xE8,0xDD,0x74,0x1F,0x4B,0xBD,0x8B,0x8A,
+0x70,0x3E,0xB5,0x66,0x48,0x03,0xF6,0x0E,0x61,0x35,0x57,0xB9,0x86,0xC1,0x1D,0x9E,
+0xE1,0xF8,0x98,0x11,0x69,0xD9,0x8E,0x94,0x9B,0x1E,0x87,0xE9,0xCE,0x55,0x28,0xDF,
+0x8C,0xA1,0x89,0x0D,0xBF,0xE6,0x42,0x68,0x41,0x99,0x2D,0x0F,0xB0,0x54,0xBB,0x16];
+const INV_SBOX = new Array(256);
+SBOX.forEach((v, i) => { INV_SBOX[v] = i; });
+const RCON = [0x00,0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1B,0x36];
+const xtime = a => (a & 0x80) ? ((a << 1) ^ 0x1B) & 0xFF : (a << 1);
+
+function expandKey(key) { // key: 16 bayt -> 11 tur anahtarı (her biri 16 bayt)
+  const w = [];
+  for (let i = 0; i < 4; i++) w.push([key[4*i], key[4*i+1], key[4*i+2], key[4*i+3]]);
+  for (let i = 4; i < 44; i++) {
+    const p = w[i-1], q = w[i-4];
+    if (i % 4 === 0) {
+      w.push([q[0] ^ SBOX[p[1]] ^ RCON[i/4], q[1] ^ SBOX[p[2]], q[2] ^ SBOX[p[3]], q[3] ^ SBOX[p[0]]]);
+    } else w.push([q[0]^p[0], q[1]^p[1], q[2]^p[2], q[3]^p[3]]);
+  }
+  const rk = [];
+  for (let r = 0; r < 11; r++) rk.push([...w[4*r], ...w[4*r+1], ...w[4*r+2], ...w[4*r+3]]);
+  return rk;
+}
+
+const addRoundKey = (s, k) => s.map((b, i) => b ^ k[i]);
+const subBytes = s => s.map(b => SBOX[b]);
+const invSubBytes = s => s.map(b => INV_SBOX[b]);
+// satır r, r konum sola kayar: yeni[c][r] = eski[(c+r)%4][r]
+const shiftRows = s => s.map((_, i) => { const c = i >> 2, r = i & 3; return s[((c + r) % 4) * 4 + r]; });
+const invShiftRows = s => s.map((_, i) => { const c = i >> 2, r = i & 3; return s[((c - r + 4) % 4) * 4 + r]; });
+function mixColumns(s) {
+  const o = s.slice();
+  for (let c = 0; c < 4; c++) {
+    const a = s.slice(4*c, 4*c+4), t = a[0]^a[1]^a[2]^a[3];
+    o[4*c]   = a[0] ^ t ^ xtime(a[0]^a[1]);
+    o[4*c+1] = a[1] ^ t ^ xtime(a[1]^a[2]);
+    o[4*c+2] = a[2] ^ t ^ xtime(a[2]^a[3]);
+    o[4*c+3] = a[3] ^ t ^ xtime(a[3]^a[0]);
+  }
+  return o;
+}
+function invMixColumns(s) {
+  const o = s.slice();
+  for (let c = 0; c < 4; c++) {
+    const u = xtime(xtime(o[4*c] ^ o[4*c+2])), v = xtime(xtime(o[4*c+1] ^ o[4*c+3]));
+    o[4*c] ^= u; o[4*c+1] ^= v; o[4*c+2] ^= u; o[4*c+3] ^= v;
+  }
+  return mixColumns(o);
+}
+
+class AES {
+  constructor(key) { this.rk = expandKey(key); this.trace = []; }
+  _rec(round, step, state, key) { this.trace.push({ round, step, state: state.slice(), key: key ? key.slice() : null }); }
+  encrypt(block) {
+    this.trace = [];
+    let s = block.slice();
+    this._rec(0, 'Initial', s);
+    s = addRoundKey(s, this.rk[0]); this._rec(0, 'AddRoundKey', s, this.rk[0]);
+    for (let r = 1; r <= 10; r++) {
+      s = subBytes(s); this._rec(r, 'SubBytes', s);
+      s = shiftRows(s); this._rec(r, 'ShiftRows', s);
+      if (r < 10) { s = mixColumns(s); this._rec(r, 'MixColumns', s); }
+      s = addRoundKey(s, this.rk[r]); this._rec(r, 'AddRoundKey', s, this.rk[r]);
+    }
+    return s;
+  }
+  decrypt(block) {
+    this.trace = [];
+    let s = block.slice();
+    this._rec(10, 'Initial', s);
+    s = addRoundKey(s, this.rk[10]); this._rec(10, 'AddRoundKey', s, this.rk[10]);
+    s = invShiftRows(s); this._rec(10, 'InvShiftRows', s);
+    s = invSubBytes(s); this._rec(10, 'InvSubBytes', s);
+    for (let r = 9; r >= 1; r--) {
+      s = addRoundKey(s, this.rk[r]); this._rec(r, 'AddRoundKey', s, this.rk[r]);
+      s = invMixColumns(s); this._rec(r, 'InvMixColumns', s);
+      s = invShiftRows(s); this._rec(r, 'InvShiftRows', s);
+      s = invSubBytes(s); this._rec(r, 'InvSubBytes', s);
+    }
+    s = addRoundKey(s, this.rk[0]); this._rec(0, 'AddRoundKey', s, this.rk[0]);
+    return s;
+  }
+}
+
+class TripleAES { // E-D-E: C = E_K3( D_K2( E_K1(P) ) )
+  constructor(k1, k2, k3) { this.a = [new AES(k1), new AES(k2), new AES(k3)]; }
+  encrypt(p) { const c1 = this.a[0].encrypt(p), c2 = this.a[1].decrypt(c1), c3 = this.a[2].encrypt(c2); return [c1, c2, c3]; }
+  decrypt(c) { const p1 = this.a[2].decrypt(c), p2 = this.a[1].encrypt(p1), p3 = this.a[0].decrypt(p2); return [p1, p2, p3]; }
+}
+
+const hexToBytes = h => { const o = []; for (let i = 0; i < h.length; i += 2) o.push(parseInt(h.substr(i, 2), 16)); return o; };
+const bytesToHex = b => b.map(x => x.toString(16).padStart(2, '0')).join('');
+const utf8 = s => Array.from(new TextEncoder().encode(s));
+const pad = b => { const n = 16 - (b.length % 16); return b.concat(new Array(n).fill(n)); };
+function unpad(b) {
+  const n = b[b.length - 1];
+  if (n < 1 || n > 16 || b.slice(-n).some(x => x !== n)) throw new Error('Padding hatalı');
+  return b.slice(0, -n);
+}
+function encryptText(t, str) { // ECB (Python sürümüyle aynı)
+  const b = pad(utf8(str)); let out = [];
+  for (let i = 0; i < b.length; i += 16) out = out.concat(t.encrypt(b.slice(i, i + 16))[2]);
+  return out;
+}
+function decryptBytes(t, b) {
+  let out = [];
+  for (let i = 0; i < b.length; i += 16) out = out.concat(t.decrypt(b.slice(i, i + 16))[2]);
+  return out;
+}
+// Anahtarlı bütünlük etiketi: AES-CBC-MAC (anahtarı bilmeyen etiketi üretemez)
+function cbcMac(key, bytes) {
+  const a = new AES(key), b = pad(bytes.slice()); let x = new Array(16).fill(0);
+  for (let i = 0; i < b.length; i += 16) x = a.encrypt(x.map((v, j) => v ^ b[i + j]));
+  return x;
+}
+if (typeof module !== 'undefined') module.exports = { AES, TripleAES, hexToBytes, bytesToHex, encryptText, decryptBytes, unpad, cbcMac, utf8, pad };
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sleep = ms => new Promise(r => setTimeout(r, RM ? 0 : ms));
+const hx2 = b => b.toString(16).padStart(2, '0');
+const col = b => `hsl(${Math.round(b / 256 * 320)} 68% 46%)`;
+const randHex = () => bytesToHex(Array.from(crypto.getRandomValues(new Uint8Array(16))));
+const DEF = { k1: '2b7e151628aed2a6abf7158809cf4f3c', k2: '101112131415161718191a1b1c1d1e1f', k3: 'a0a1a2a3a4a5a6a7a8a9aaabacadaeaf' };
+
+/* ---------- yönlendirme ---------- */
+const views = ['triple', 'aes-rounds', 'mitm'];
+function show(v) {
+  if (!views.includes(v)) v = 'triple';
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  document.querySelectorAll('nav .tab').forEach(t => t.setAttribute('aria-selected', t.dataset.v === v));
+  if (v === 'aes-rounds') R.render();
+  if (v === 'mitm') M.layout();
+}
+document.querySelectorAll('nav .tab').forEach(t => t.onclick = () => { location.hash = t.dataset.v; });
+addEventListener('hashchange', () => show(location.hash.slice(1)));
+
+/* ---------- ortak durum ---------- */
+const keyIn = ['k1', 'k2', 'k3'].map(id => $(id));
+keyIn.forEach(i => { i.value = DEF[i.id]; i.oninput = () => { i.value = i.value.replace(/[^0-9a-fA-F]/g, '').toLowerCase(); syncSame(); }; });
+document.querySelectorAll('[data-rnd]').forEach(b => b.onclick = () => { $(b.dataset.rnd).value = randHex(); syncSame(); });
+function syncSame() { if ($('same').checked) { keyIn[1].value = keyIn[2].value = keyIn[0].value; } }
+$('same').onchange = () => { keyIn[1].disabled = keyIn[2].disabled = $('same').checked; syncSame(); if (!$('same').checked) { keyIn[1].value = DEF.k2; keyIn[2].value = DEF.k3; } };
+function keys() {
+  const ks = keyIn.map(i => i.value.padEnd(32, '0').slice(0, 32));
+  return ks.map(hexToBytes);
+}
+let run = null; // son çalıştırma: {dir, block, stages:[4 blok], traces:[3], allHex, msg}
+
+function compute(dir) {
+  const [k1, k2, k3] = keys(), T = new TripleAES(k1, k2, k3), msg = $('msg').value || ' ';
+  const cipher = encryptText(T, msg);
+  const P = pad(utf8(msg)).slice(0, 16), C = cipher.slice(0, 16);
+  let stages, traces;
+  if (dir === 'enc') { const [c1, c2, c3] = T.encrypt(P); stages = [P, c1, c2, c3]; traces = T.a.map(a => a.trace); }
+  else { const [p1, p2, p3] = T.decrypt(C); stages = [p3, p2, p1, C]; traces = T.a.map(a => a.trace); }
+  run = { dir, stages, traces, cipher, msg, T, keys: [k1, k2, k3], blocks: cipher.length / 16 };
+  return run;
+}
+
+/* ---------- SAHNE 1 ---------- */
+const S1 = (() => {
+  const grids = [0, 1, 2, 3].map(i => $('g' + i)), hexes = [0, 1, 2, 3].map(i => $('h' + i));
+  grids.forEach(g => g.innerHTML = '<i></i>'.repeat(16));
+  $('chip').innerHTML = '<i></i>'.repeat(16);
+  const chipCells = [...$('chip').children];
+  const C = 2 * Math.PI * 22;
+  document.querySelectorAll('.ring .fg').forEach(c => { c.style.strokeDasharray = C; c.style.strokeDashoffset = C; });
+  let busy = false;
+  const spd = () => +$('spd1').value;
+  // ekranda satır-satır gösterim: hücre (r,c) = state[c*4+r]
+  const fill = (cells, b) => cells.forEach((el, i) => { const r = i >> 2, c = i & 3; el.style.background = b ? col(b[c * 4 + r]) : ''; });
+  function setGrid(i, b, pop) {
+    const cells = [...grids[i].children];
+    fill(cells, b);
+    hexes[i].textContent = b ? bytesToHex(b) : '';
+    if (pop && !RM) cells.forEach((el, k) => el.animate([{ transform: 'scale(.3)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }], { duration: 380, delay: k * 18 }));
+  }
+  function ring(i, n) { const b = $('x' + i); b.querySelector('.fg').style.strokeDashoffset = C * (1 - n / 10); b.querySelector('text').textContent = n; }
+  function labels(dir) {
+    const ops = dir === 'enc' ? ['E', 'D', 'E'] : ['D', 'E', 'D'];
+    ops.forEach((o, i) => { const el = $('x' + i).querySelector('.op'); el.className = 'op ' + o; el.textContent = o === 'E' ? 'ŞİFRELE' : 'ÇÖZ'; });
+    $('pipe').classList.toggle('rev', dir === 'dec');
+  }
+  function center(el) { const p = $('pipe').getBoundingClientRect(), r = el.getBoundingClientRect(); return [r.left - p.left + r.width / 2 - 48, r.top - p.top + r.height / 2 - 48]; }
+  async function move(chip, from, to, ms) {
+    const [x1, y1] = center(from), [x2, y2] = center(to);
+    await chip.animate([{ transform: `translate(${x1}px,${y1}px)` }, { transform: `translate(${x2}px,${y2}px)` }], { duration: RM ? 1 : ms, easing: 'cubic-bezier(.6,0,.3,1)', fill: 'forwards' }).finished;
+  }
+  async function play(dir) {
+    if (busy) return; busy = true;
+    const r = compute(dir); labels(dir);
+    const order = dir === 'enc' ? [0, 1, 2] : [2, 1, 0];
+    const chip = $('chip');
+    [0, 1, 2].forEach(i => ring(i, 0));
+    [0, 1, 2, 3].forEach(i => setGrid(i, null));
+    const startG = dir === 'enc' ? 0 : 3;
+    setGrid(startG, r.stages[startG], true);
+    fill(chipCells, r.stages[startG]);
+    chip.style.opacity = 1;
+    const base = 650 / spd();
+    let cur = grids[startG];
+    for (const i of order) {
+      const box = $('x' + i);
+      await move(chip, cur, box, base);
+      box.classList.add('act');
+      for (let t = 1; t <= 10; t++) { // 10 tur: renkler karışır
+        ring(i, t);
+        fill(chipCells, Array.from({ length: 16 }, () => Math.random() * 256 | 0));
+        await sleep(70 / spd());
+      }
+      const outG = dir === 'enc' ? i + 1 : i;
+      fill(chipCells, r.stages[outG]);
+      await sleep(160 / spd());
+      box.classList.remove('act');
+      await move(chip, box, grids[outG], base);
+      setGrid(outG, r.stages[outG], true);
+      cur = grids[outG];
+    }
+    chip.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' });
+    await sleep(300); chip.style.opacity = 0; chip.getAnimations().forEach(a => a.cancel());
+    finish(r); busy = false;
+  }
+  function finish(r) {
+    if (r.dir === 'enc') {
+      $('outLbl').textContent = 'Tüm mesajın şifreli hali (Triple-AES, ' + r.blocks + ' blok)';
+      $('outHex').textContent = bytesToHex(r.cipher);
+    } else {
+      const txt = new TextDecoder().decode(new Uint8Array(unpad(decryptBytes(r.T, r.cipher))));
+      $('outLbl').textContent = 'Geri çözülen mesaj (D-E-D ile)';
+      $('outHex').textContent = txt;
+    }
+    $('blkNote').textContent = r.blocks > 1 ? `Mesaj ${r.blocks} bloğa bölündü (16 baytlık bloklar, PKCS#7 dolgusu). Animasyon ilk bloğu gösteriyor; diğer bloklar aynı yoldan geçer.` : 'Mesaj tek bloğa sığdı (PKCS#7 dolgusuyla 16 bayt).';
+    const eq = $('eqNote');
+    if ($('same').checked) {
+      const single = new AES(r.keys[0]).encrypt(r.stages[0]);
+      const ok = bytesToHex(single) === bytesToHex(r.stages[3]);
+      eq.style.display = 'block';
+      eq.innerHTML = `<b>K1 = K2 = K3:</b> AES-2'nin çözmesi AES-1'in şifrelemesini tam olarak geri aldı, C1 → C2 = P oldu. Sonuç tek bir AES(K1) çıktısıyla ${ok ? '<b>aynı</b>' : 'farklı'}. E-D-E sırasının nedeni bu: eski tek-AES sistemleriyle uyumlu kalır.`;
+    } else eq.style.display = 'none';
+    R.load(r);
+  }
+  function quiet() { const r = compute('enc'); labels('enc'); [0, 1, 2, 3].forEach(i => setGrid(i, r.stages[i])); [0, 1, 2].forEach(i => ring(i, 10)); finish(r); }
+  $('bEnc').onclick = () => play('enc');
+  $('bDec').onclick = () => play('dec');
+  $('bCopy').onclick = async e => { try { await navigator.clipboard.writeText($('outHex').textContent); e.target.textContent = 'Kopyalandı'; setTimeout(() => e.target.textContent = 'Kopyala', 1200); } catch (_) {} };
+  document.querySelectorAll('.peek').forEach(b => b.onclick = () => { R.layer = +b.dataset.layer; location.hash = 'aes-rounds'; });
+
+  // çığ etkisi
+  const bitA = $('bitA'), bitB = $('bitB');
+  bitA.innerHTML = bitB.innerHTML = '<i></i>'.repeat(128);
+  const bitsOf = b => b.flatMap(x => [7, 6, 5, 4, 3, 2, 1, 0].map(k => (x >> k) & 1));
+  $('bAva').onclick = async () => {
+    const [k1, k2, k3] = keys(), T = new TripleAES(k1, k2, k3);
+    const P = pad(utf8($('msg').value || ' ')).slice(0, 16), Q = P.slice(); Q[0] ^= 1;
+    const a = bitsOf(T.encrypt(P)[2]), b = bitsOf(T.encrypt(Q)[2]);
+    const A = [...bitA.children], B = [...bitB.children];
+    A.forEach(i => i.className = ''); B.forEach(i => i.className = '');
+    let n = 0;
+    for (let i = 0; i < 128; i++) {
+      A[i].className = a[i] ? 'one' : '';
+      B[i].className = a[i] !== b[i] ? 'diff' : (b[i] ? 'one' : '');
+      if (a[i] !== b[i]) n++;
+      $('avaN').textContent = n;
+      if (i % 4 === 3) await sleep(12);
+    }
+    $('avaT').textContent = `/ 128 bit değişti (%${Math.round(n / 1.28)}). Giriş: ilk baytın son biti çevrildi.`;
+  };
+  return { quiet };
+})();
+
+/* ---------- SAHNE 2: tur animasyonu ---------- */
+const DESC = {
+  Initial: ['Başlangıç durumu', 'Bu katmana giren 16 bayt, sütun sütun 4×4 durum matrisine yerleştirildi. AES tüm işlemlerini bu matris üzerinde yapar.'],
+  AddRoundKey: ['AddRoundKey', 'O tura özel 128-bit tur anahtarı matrisin üstüne bindirilir ve her bayt kendi karşılığıyla XOR (⊕) işlemine girer. Anahtarın şifreye girdiği tek adım budur.'],
+  SubBytes: ['SubBytes', 'Her bayt S-Box tablosundaki karşılığıyla değiştirilir. Tablo doğrusal değildir; şifrenin karmaşıklığı (confusion) buradan gelir.'],
+  InvSubBytes: ['InvSubBytes', 'Her bayt ters S-Box tablosundan geçirilerek SubBytes öncesi değerine döndürülür.'],
+  ShiftRows: ['ShiftRows', 'Satır 0 yerinde kalır; satır 1 bir, satır 2 iki, satır 3 üç konum sola döner. Böylece bir sütunun baytları dört farklı sütuna dağılır.'],
+  InvShiftRows: ['InvShiftRows', 'Satırlar aynı miktarda sağa döndürülerek eski konumlarına alınır.'],
+  MixColumns: ['MixColumns', 'Her sütun GF(2⁸) üzerinde sabit bir matrisle çarpılır. Tek bir bayttaki değişiklik bütün sütuna yayılır (diffusion). Son turda bu adım yoktur.'],
+  InvMixColumns: ['InvMixColumns', 'Sütunlar ters matrisle çarpılarak MixColumns etkisi geri alınır.']
+};
+const R = (() => {
+  const big = $('big'), kov = $('kov');
+  big.innerHTML = '<div class="cell"></div>'.repeat(16);
+  kov.innerHTML = '<div class="cell"></div>'.repeat(16);
+  const cells = [...big.children], kcells = [...kov.children];
+  // cells[i] ekranda (r,c) konumunda; i = c*4+r (durum indeksiyle aynı)
+  const place = els => els.forEach((el, i) => { const c = i >> 2, r = i & 3; el.style.left = c * 25 + '%'; el.style.top = r * 25 + '%'; });
+  place(cells); place(kcells);
+  let st = { layer: 0, idx: 0, trace: [], playing: false, tok: 0 };
+  const spd = () => +$('spd2').value;
+  const P = () => big.clientWidth / 4;
+  const setCell = (el, b) => { el.textContent = hx2(b); el.style.background = col(b); };
+  function paint(s) { cells.forEach((el, i) => setCell(el, s[i])); }
+  const sboxEl = document.createElement('div');
+
+  function side() {
+    const t = st.trace[st.idx]; if (!t) return;
+    const [nm, d] = DESC[t.step];
+    const stage = run.dir === 'enc' ? ['E', 'D', 'E'][st.layer] : ['D', 'E', 'D'][st.layer];
+    $('sRnd').textContent = `AES-${st.layer + 1} (${stage === 'E' ? 'şifreleme' : 'çözme'}, K${st.layer + 1}) · Tur ${t.round} · Adım ${st.idx + 1}/${st.trace.length}`;
+    $('sName').textContent = nm; $('sDesc').textContent = d;
+    const prev = st.trace[st.idx - 1]?.state;
+    const ctx = $('ctx');
+    if (t.step.includes('SubBytes')) {
+      const tab = t.step === 'SubBytes' ? SBOX : INV_SBOX;
+      ctx.innerHTML = `<div class="lbl" style="margin-bottom:6px">${t.step === 'SubBytes' ? 'S-Box' : 'Ters S-Box'} (16×16 tablo, satır = üst hane, sütun = alt hane)</div><div class="sbox" id="sb">${tab.map(v => `<i style="background:${col(v)}"></i>`).join('')}</div><div class="lookup" id="lk">${prev ? `S[${hx2(prev[0])}] = ${hx2(t.state[0])}` : ''}</div>`;
+    } else if (t.step.includes('MixColumns')) {
+      const M = t.step === 'MixColumns' ? [[2, 3, 1, 1], [1, 2, 3, 1], [1, 1, 2, 3], [3, 1, 1, 2]] : [[14, 11, 13, 9], [9, 14, 11, 13], [13, 9, 14, 11], [11, 13, 9, 14]];
+      ctx.innerHTML = `<div class="lbl" style="margin-bottom:8px">Sütun <span id="mc">0</span> için çarpım (GF(2⁸))</div><div class="mtx"><table>${M.map(r => `<tr>${r.map(v => `<td>${v.toString(16)}</td>`).join('')}</tr>`).join('')}</table>×<table id="mIn"></table>=<table id="mOut"></table></div>`;
+      mixCol(0, prev, t.state);
+    } else if (t.step === 'AddRoundKey') {
+      ctx.innerHTML = `<div class="lbl" style="margin-bottom:8px">Tur ${t.round} anahtarı</div><div class="rk">${[0, 1, 2, 3].map(r => [0, 1, 2, 3].map(c => `<span>${hx2(t.key[c * 4 + r])}</span>`).join('')).join('')}</div><div class="lookup">${prev ? `${hx2(prev[0])} ⊕ ${hx2(t.key[0])} = ${hx2(t.state[0])}` : ''}</div>`;
+    } else if (t.step.includes('ShiftRows')) {
+      const dir = t.step === 'ShiftRows' ? 'sola' : 'sağa';
+      ctx.innerHTML = [0, 1, 2, 3].map(r => `<div class="lookup" style="margin:4px 0">satır ${r} → ${r ? r + ' konum ' + dir : 'kaymaz'}</div>`).join('');
+    } else {
+      ctx.innerHTML = `<div class="lbl">Giriş bloğu (hex)</div><div class="lookup" style="overflow-wrap:anywhere">${bytesToHex(t.state)}</div>`;
+    }
+    timeline();
+  }
+  function mixCol(c, a, b) {
+    if (!a || !$('mIn')) return;
+    $('mc').textContent = c;
+    $('mIn').innerHTML = [0, 1, 2, 3].map(r => `<tr><td>${hx2(a[c * 4 + r])}</td></tr>`).join('');
+    $('mOut').innerHTML = [0, 1, 2, 3].map(r => `<tr><td>${hx2(b[c * 4 + r])}</td></tr>`).join('');
+  }
+  function timeline() {
+    const groups = {};
+    st.trace.forEach((t, i) => (groups[t.round] = groups[t.round] || []).push(i));
+    const order = Object.keys(groups).map(Number); if (run.dir === 'enc' ? st.layer === 1 : st.layer !== 1) order.reverse();
+    const ab = { Initial: 'B', AddRoundKey: 'K', SubBytes: 'S', InvSubBytes: 'S', ShiftRows: 'R', InvShiftRows: 'R', MixColumns: 'M', InvMixColumns: 'M' };
+    $('tl').innerHTML = order.map(r => `<div class="g"><b>Tur ${r}</b><div>${groups[r].map(i => `<button data-i="${i}" class="${i === st.idx ? 'cur' : i < st.idx ? 'done' : ''}" title="${st.trace[i].step}">${ab[st.trace[i].step]}</button>`).join('')}</div></div>`).join('');
+    $('tl').querySelectorAll('button').forEach(b => b.onclick = () => { stop(); go(+b.dataset.i); });
+    $('tl').querySelector('.cur')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+  function layersUI() {
+    const ops = run.dir === 'enc' ? ['E', 'D', 'E'] : ['D', 'E', 'D'];
+    const order = run.dir === 'enc' ? [0, 1, 2] : [2, 1, 0];
+    $('layers').innerHTML = order.map((l, n) => `<button class="tab" data-l="${l}" aria-selected="${l === st.layer}">${n + 1}. AES-${l + 1} · ${ops[l] === 'E' ? 'Şifrele' : 'Çöz'} · K${l + 1}</button>`).join('');
+    $('layers').querySelectorAll('button').forEach(b => b.onclick = () => { stop(); st.layer = +b.dataset.l; st.trace = run.traces[st.layer]; go(0); layersUI(); });
+  }
+  function go(i) { st.tok++; st.idx = Math.max(0, Math.min(i, st.trace.length - 1)); kov.style.opacity = 0; $('colhl').style.opacity = 0; paint(st.trace[st.idx].state); side(); }
+
+  async function animate(i) { // st.idx-1 → st.idx geçişi
+    const tok = ++st.tok, t = st.trace[i], a = st.trace[i - 1].state, b = t.state, d = 1 / spd(), p = P();
+    st.idx = i; side(); paint(a);
+    const alive = () => tok === st.tok;
+    if (t.step.includes('SubBytes')) {
+      const sb = $('sb'), lk = $('lk');
+      for (let k = 0; k < 16; k++) {
+        if (!alive()) return;
+        const el = cells[k];
+        if (sb) { sb.querySelector('.hit')?.classList.remove('hit'); sb.children[a[k]].classList.add('hit'); }
+        if (lk) lk.textContent = `S[${hx2(a[k])}] = ${hx2(b[k])}`;
+        el.animate([{ transform: 'rotateY(0)' }, { transform: 'rotateY(90deg)' }, { transform: 'rotateY(0)' }], { duration: RM ? 1 : 360 * d });
+        setTimeout(() => alive() && setCell(el, b[k]), RM ? 0 : 180 * d);
+        await sleep(110 * d);
+      }
+      await sleep(260 * d);
+    } else if (t.step.includes('ShiftRows')) {
+      const left = t.step === 'ShiftRows';
+      const anims = cells.map((el, k) => {
+        const c = k >> 2, r = k & 3; if (!r) return null;
+        const tc = left ? (c - r + 4) % 4 : (c + r) % 4, dx = (tc - c) * p;
+        const wrap = left ? c - r < 0 : c + r > 3;
+        const kf = !wrap ? [{ transform: 'translateX(0)' }, { transform: `translateX(${dx}px)` }]
+          : left ? [{ transform: 'translateX(0)', opacity: 1 }, { transform: `translateX(${-(c + 1) * p}px)`, opacity: 0, offset: .45 }, { transform: `translateX(${(4 - c) * p}px)`, opacity: 0, offset: .55 }, { transform: `translateX(${dx}px)`, opacity: 1 }]
+                 : [{ transform: 'translateX(0)', opacity: 1 }, { transform: `translateX(${(4 - c) * p}px)`, opacity: 0, offset: .45 }, { transform: `translateX(${-(c + 1) * p}px)`, opacity: 0, offset: .55 }, { transform: `translateX(${dx}px)`, opacity: 1 }];
+        return el.animate(kf, { duration: RM ? 1 : (500 + r * 220) * d, easing: 'cubic-bezier(.6,0,.3,1)', fill: 'forwards', delay: r * 120 * d });
+      }).filter(Boolean);
+      await Promise.all(anims.map(x => x.finished)).catch(() => {});
+      if (!alive()) { anims.forEach(x => x.cancel()); return; }
+      paint(b); anims.forEach(x => x.cancel());
+    } else if (t.step.includes('MixColumns')) {
+      const hl = $('colhl');
+      for (let c = 0; c < 4; c++) {
+        if (!alive()) return;
+        hl.style.left = c * 25 + '%'; hl.style.opacity = 1;
+        mixCol(c, a, b);
+        for (let r = 0; r < 4; r++) {
+          const el = cells[c * 4 + r];
+          el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)', filter: 'brightness(1.4)' }, { transform: 'scale(1)' }], { duration: RM ? 1 : 420 * d, delay: r * 40 * d });
+          setTimeout(() => alive() && setCell(el, b[c * 4 + r]), RM ? 0 : (210 + r * 40) * d);
+        }
+        await sleep(560 * d);
+      }
+      hl.style.opacity = 0;
+    } else if (t.step === 'AddRoundKey') {
+      kcells.forEach((el, k) => el.textContent = hx2(t.key[k]));
+      kov.style.opacity = 1;
+      const drop = kov.animate([{ transform: 'translateY(-60%)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], { duration: RM ? 1 : 600 * d, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      await drop.finished.catch(() => {}); if (!alive()) return;
+      const x = $('xor'); x.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(.4)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1.2)' }, { opacity: 0, transform: 'translate(-50%,-50%) scale(1.5)' }], { duration: RM ? 1 : 700 * d });
+      await sleep(320 * d); if (!alive()) return;
+      paint(b);
+      cells.forEach((el, k) => el.animate([{ filter: 'brightness(2)' }, { filter: 'brightness(1)' }], { duration: RM ? 1 : 500 * d, delay: k * 15 * d }));
+      await kov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: RM ? 1 : 450 * d, fill: 'forwards' }).finished.catch(() => {});
+      kov.getAnimations().forEach(a => a.cancel()); kov.style.opacity = 0;
+    } else paint(b);
+    if (alive()) paint(b);
+  }
+  async function next() { if (st.idx < st.trace.length - 1) await animate(st.idx + 1); }
+  function stop() { st.playing = false; $('pPlay').textContent = '▶ Oynat'; }
+  async function playLoop() {
+    if (st.playing) { stop(); return; }
+    st.playing = true; $('pPlay').textContent = '⏸ Duraklat';
+    if (st.idx >= st.trace.length - 1) go(0);
+    while (st.playing && st.idx < st.trace.length - 1) { await next(); await sleep(350 / spd()); }
+    stop();
+  }
+  $('pPlay').onclick = playLoop;
+  $('pNext').onclick = () => { stop(); next(); };
+  $('pPrev').onclick = () => { stop(); go(st.idx - 1); };
+  $('pFirst').onclick = () => { stop(); go(0); };
+  $('pLast').onclick = () => { stop(); go(st.trace.length - 1); };
+  addEventListener('keydown', e => { if (!$('v-aes-rounds').classList.contains('on') || e.target.matches('input,textarea')) return; if (e.key === 'ArrowRight') { stop(); next(); } if (e.key === 'ArrowLeft') { stop(); go(st.idx - 1); } if (e.key === ' ') { e.preventDefault(); playLoop(); } });
+  return {
+    get layer() { return st.layer; }, set layer(v) { st.layer = v; st.trace = run.traces[v]; st.idx = 0; },
+    load(r) { stop(); st.trace = r.traces[st.layer]; st.idx = 0; },
+    render() { if (!run) return; stop(); st.trace = run.traces[st.layer]; layersUI(); go(st.idx); }
+  };
+})();
+
+/* ---------- SAHNE 3: MitM ---------- */
+const M = (() => {
+  const KMAC = hexToBytes('000102030405060708090a0b0c0d0e0f'), EVEKEY = hexToBytes('deadbeefdeadbeefdeadbeefdeadbeef');
+  let mode = 'enc', busy = false, seq = 1, n = 0, eveChoice = null;
+  const seg = $('seg');
+  seg.querySelectorAll('button').forEach(b => b.onclick = () => { if (busy) return; mode = b.dataset.m; seg.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+  $('eveOn').onchange = () => { layout(); };
+  const pts = () => { const w = $('net').clientWidth, h = $('net').clientHeight; return { A: [w * .09 + 52, h * .38], E: [w * .5, h * .70 - 52], B: [w * .91 - 52, h * .38], w, h }; };
+  function layout() {
+    const p = pts(), on = $('eveOn').checked;
+    $('wpath').setAttribute('d', on ? `M${p.A[0]} ${p.A[1]} L${p.E[0]} ${p.E[1]} L${p.B[0]} ${p.B[1]}` : `M${p.A[0]} ${p.A[1]} L${p.B[0]} ${p.B[1]}`);
+    $('wpath').style.stroke = on ? 'var(--red)' : 'var(--mute)';
+    $('nE').classList.toggle('off', !on);
+  }
+  new ResizeObserver(layout).observe($('net'));
+  const log = (id, s, cls = '') => { const d = document.createElement('div'); d.className = 'ln'; if (cls) d.style.color = cls; d.textContent = s; $(id).appendChild(d); };
+  const bubble = (id, s, ok) => { const b = $(id); b.textContent = s; b.classList.toggle('ok', !!ok); b.classList.add('show'); };
+  const clearB = () => ['bA', 'bE', 'bB'].forEach(i => $(i).classList.remove('show'));
+  async function fly(from, to, ms) {
+    const pk = $('pkt'); pk.getAnimations().forEach(a => a.cancel());
+    await pk.animate([{ transform: `translate(${from[0] - 32}px,${from[1] - 23}px)`, opacity: 1 }, { transform: `translate(${to[0] - 32}px,${to[1] - 23}px)`, opacity: 1 }], { duration: RM ? 1 : ms, easing: 'cubic-bezier(.5,0,.4,1)', fill: 'forwards' }).finished;
+  }
+  function pkStyle(enc, mac, bad) {
+    $('pkBody').setAttribute('fill', enc ? '#20262c' : '#ffffff');
+    $('pkBody').setAttribute('stroke', bad ? '#e8251a' : '#222'); $('pkBody').setAttribute('stroke-width', bad ? 4 : 2);
+    $('pkFlap').setAttribute('stroke', enc ? '#5d6973' : '#222');
+    $('pkLock').style.display = enc ? '' : 'none';
+    $('pkTag').style.display = mac ? 'block' : 'none';
+  }
+  const decodeOK = b => { try { return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(b)); } catch (_) { return null; } };
+  const isHex = s => /^[0-9a-f]+$/.test(s) && s.length % 32 === 0;
+
+  function waitEve() { return new Promise(res => { eveChoice = res; }); }
+  $('eFwd').onclick = () => eveChoice && eveChoice({ mod: false });
+  $('eMod').onclick = () => {
+    const v = $('eveTx').value.trim();
+    if (mode !== 'plain' && !isHex(v.toLowerCase())) { $('eveErr').textContent = 'Şifreli veri hex olmalı ve uzunluğu 32 karakterin katı olmalı.'; return; }
+    $('eveErr').textContent = ''; eveChoice && eveChoice({ mod: true, val: mode === 'plain' ? v : v.toLowerCase(), re: $('eRe').checked });
+  };
+  $('eQuick').onclick = () => {
+    const tx = $('eveTx');
+    if (mode === 'plain') tx.value = tx.value.includes('25.000') ? tx.value.replace('25.000', '999.000') : tx.value + ' [değiştirildi]';
+    else { const v = tx.value; const i = 5; tx.value = v.slice(0, i) + (v[i] === 'f' ? '0' : 'f') + v.slice(i + 1); }
+  };
+  const setEve = on => { ['eveTx', 'eFwd', 'eMod', 'eQuick'].forEach(i => $(i).disabled = !on); $('eRe').disabled = !on; };
+
+  async function send() {
+    if (busy) return; busy = true; $('bSend').disabled = true; seg.style.opacity = .6;
+    const msg = $('mmsg').value || ' ', on = $('eveOn').checked, enc = mode !== 'plain', mac = mode === 'mac';
+    const T = new TripleAES(...keys());
+    clearB(); $('logA').innerHTML = ''; $('logB').innerHTML = ''; $('eveRead').innerHTML = ''; $('eveTx').value = ''; $('eveErr').textContent = ''; $('eRe').checked = false;
+    $('eReLbl').style.display = mac ? 'flex' : 'none';
+    const v = $('verdict'); v.className = 'verdict'; v.textContent = 'Paket yolda…'; $('lesson').style.display = 'none';
+    // Alice
+    log('logA', `Seq #${seq} · 192.168.1.10 → 192.168.1.20`);
+    await sleep(250);
+    log('logA', `Mesaj: "${msg}"`);
+    let payload = msg, tag = null;
+    if (enc) {
+      await sleep(350); const c = encryptText(T, msg); payload = bytesToHex(c);
+      log('logA', `Triple-AES (E-D-E) ile şifrelendi → ${payload.length / 32} blok`, 'var(--enc)');
+      await sleep(250); log('logA', payload);
+      if (mac) { await sleep(350); tag = bytesToHex(cbcMac(KMAC, c)); log('logA', `MAC etiketi (AES-CBC-MAC, gizli K_mac ile): ${tag}`, 'var(--key)'); }
+    } else { await sleep(250); log('logA', 'Koruma yok: veri olduğu gibi ağa çıkıyor.', 'var(--red)'); }
+    pkStyle(enc, mac, false);
+    const p = pts();
+    let recv = payload, recvTag = tag, move = 'yok';
+    if (on) {
+      await fly(p.A, p.E, 1100);
+      // Eve
+      $('eveTx').value = payload;
+      if (enc) { $('eveRead').innerHTML = '<div class="read good">Eve paketi yakaladı ama içerik şifreli: okuyamıyor.</div>'; bubble('bE', 'Anlamsız veri…', true); }
+      else { $('eveRead').innerHTML = '<div class="read bad">Eve mesajı açıkça okudu: gizlilik ihlal edildi.</div>'; bubble('bE', 'Okudum: ' + msg.slice(0, 22)); }
+      $('eQuick').textContent = enc ? 'Bir hex karakterini boz' : 'Tutarı değiştir';
+      setEve(true);
+      const ch = await waitEve(); eveChoice = null; setEve(false);
+      if (ch.mod) {
+        recv = ch.val; move = 'değiştirdi';
+        if (mac && ch.re) { recvTag = bytesToHex(cbcMac(EVEKEY, hexToBytes(recv))); move = 'değiştirdi + etiketi yeniden hesapladı'; }
+        bubble('bE', 'Paketi değiştirdim!');
+      } else { move = 'dokunmadan iletti'; bubble('bE', enc ? 'Okuyamadım, ilettim' : 'Okudum ve ilettim', enc); }
+      pkStyle(enc, mac, ch.mod && recv !== payload);
+      await fly(p.E, p.B, 1100);
+    } else {
+      await fly(p.A, p.B, 1500);
+    }
+    $('pkt').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' });
+    // Bob
+    const modified = recv !== payload;
+    let res, conf, integ, lesson;
+    await sleep(200);
+    if (!enc) {
+      log('logB', 'Gelen veri doğrudan okunuyor (doğrulama mekanizması yok).');
+      await sleep(300); log('logB', `"${recv}"`);
+      if (modified) { res = ['bad', 'Sahte mesaj kabul edildi']; lesson = 'Şifresiz kanalda Eve hem okudu hem değiştirdi; Bob bunu fark edecek hiçbir araca sahip değil.'; }
+      else if (on) { res = ['warn', 'Ulaştı ama dinlendi']; lesson = 'Mesaj değişmeden ulaştı, fakat Eve içeriği okudu. Gizlilik yok, ve Bob dinlendiğini asla bilemez.'; }
+      else { res = ['warn', 'Ulaştı (korumasız kanal)']; lesson = 'Bu sefer araya giren olmadı, ama kanal korumasız; şans eseri güvende kaldı.'; }
+      conf = !on; integ = !modified;
+    } else {
+      if (mac) {
+        log('logB', 'MAC doğrulanıyor (Bob da gizli K_mac anahtarını biliyor)…', 'var(--key)');
+        await sleep(450);
+        const exp = bytesToHex(cbcMac(KMAC, hexToBytes(recv)));
+        log('logB', `Pakette gelen : ${recvTag}`); log('logB', `Bob'un hesabı : ${exp}`);
+        if (exp !== recvTag) {
+          await sleep(250); log('logB', 'UYUŞMADI → paket çözülmeden reddedildi.', 'var(--red)');
+          res = ['bad', 'Saldırı tespit edildi, paket reddedildi']; conf = true; integ = true;
+          lesson = move.includes('etiketi') ? 'Eve etiketi yeniden hesapladı ama K_mac anahtarını bilmediği için yanlış etiket üretti. Anahtarsız bir özet (hash) olsaydı bu saldırı başarılı olurdu; bu yüzden anahtarlı MAC şart.' : 'Tek bir hex karakteri bile değişince MAC tutmadı. Bob değiştirilmiş veriyi hiç kullanmadı: gizlilik ve bütünlük birlikte korundu.';
+          finish(res, conf, integ, lesson, on, move); return;
+        }
+        log('logB', 'Eşleşti ✓', 'var(--ok)');
+      }
+      await sleep(350);
+      log('logB', 'Triple-AES ile çözülüyor (D_K3 → E_K2 → D_K1)…', 'var(--enc)');
+      await sleep(450);
+      const raw = decryptBytes(T, hexToBytes(recv));
+      let txt = null; try { txt = decodeOK(unpad(raw)); } catch (_) {}
+      conf = true;
+      if (!modified) { log('logB', `"${txt}"`, 'var(--ok)'); res = ['ok', mac ? 'Güvenli: gizli ve doğrulanmış' : 'Doğru çözüldü']; integ = true;
+        lesson = mac ? 'Eve paketi görse bile okuyamadı, değiştirseydi MAC yakalayacaktı. Gerçek protokoller (TLS, IPsec) tam olarak bu ikiliyi kullanır.' : (on ? 'Eve paketi yakaladı ama şifreli olduğu için okuyamadı. Dikkat: bu modda bütünlük kontrolü yok; bir de "Değiştir ve ilet" dene.' : 'Mesaj şifreli olarak güvenle ulaştı.'); }
+      else {
+        integ = false;
+        if (txt === null) { log('logB', 'Çözülen veri anlamsız / dolgu (padding) hatalı:', 'var(--red)'); log('logB', bytesToHex(raw).slice(0, 64) + '…'); res = ['warn', 'Bozuk veri: neden bozulduğunu bilemiyor']; }
+        else { log('logB', `"${txt}"`, 'var(--red)'); res = ['bad', 'Değiştirilmiş veri kabul edildi']; }
+        lesson = 'Şifreleme tek başına bütünlüğü korumaz: Eve içeriği okuyamadı ama bozabildi. Bob gelen verinin değiştirildiğini kanıtlayamıyor, sadece çöp veri görüyor. Çözüm: "Triple-AES + MAC" modunu dene.';
+      }
+    }
+    finish(res, conf, integ, lesson, on, move);
+  }
+  function finish(res, conf, integ, lesson, on, move) {
+    const v = $('verdict'); v.className = 'verdict ' + res[0]; v.textContent = res[1];
+    if (res[0] !== 'ok' && !RM) v.classList.add('shake');
+    bubble('bB', res[0] === 'ok' ? 'Mesaj doğrulandı' : res[0] === 'bad' ? (res[1].includes('reddedildi') ? 'Paketi reddettim' : 'Sahte veriyi aldım') : 'Bir sorun var…', res[0] === 'ok' || res[1].includes('reddedildi'));
+    $('pC').className = 'pill ' + (conf ? 'y' : 'n'); $('pC').textContent = 'Gizlilik ' + (conf ? '✓' : '✗');
+    $('pI').className = 'pill ' + (integ ? 'y' : 'n'); $('pI').textContent = 'Bütünlük ' + (integ ? '✓' : '✗');
+    $('lessonT').textContent = lesson; $('lesson').style.display = '';
+    const names = { plain: 'Şifresiz', enc: 'Triple-AES', mac: 'Triple-AES + MAC' };
+    if (!n) $('hist').innerHTML = '';
+    n++;
+    const tr = document.createElement('tr');
+    [seq, names[mode], on ? 'var' : 'yok', on ? move : '–', res[1]].forEach(s => { const td = document.createElement('td'); td.textContent = s; tr.appendChild(td); });
+    $('hist').prepend(tr);
+    seq++; busy = false; $('bSend').disabled = false; seg.style.opacity = 1;
+    setTimeout(() => v.classList.remove('shake'), 500);
+  }
+  $('bSend').onclick = send;
+  return { layout };
+})();
+
+S1.quiet();
+show(location.hash.slice(1) || 'triple');
+}
+</script>
+</body>
+</html>
